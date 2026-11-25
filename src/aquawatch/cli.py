@@ -7,6 +7,7 @@
     aquawatch sizing simulate|analyse   # DMA sizing study (simulate needs WNTR)
     aquawatch battledim fetch|prepare   # download + convert the BattLeDIM benchmark
     aquawatch config                    # show effective settings + fingerprint
+    aquawatch db | ingest | replay | score | status   # operational store and scoring job
 
 Heavy imports happen inside each command, so `aquawatch --help` stays fast and
 commands that need optional packages (WNTR) only fail when actually used.
@@ -19,6 +20,23 @@ import datetime as dt
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pandas as pd
+
+if TYPE_CHECKING:
+    from aquawatch.repository import Database
+
+
+def _iso_datetime(value: str) -> str:
+    """argparse type: 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM'."""
+    try:
+        dt.datetime.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a date/time; use YYYY-MM-DD or 'YYYY-MM-DD HH:MM'"
+        ) from None
+    return value
 
 
 def _iso_date(value: str) -> str:
@@ -47,6 +65,96 @@ def _evaluate(args: argparse.Namespace) -> int:
         )
         return 0
     evaluate(args.dataset, cutoff=args.cutoff, profile=args.profile, detect_within=args.detect_within)
+    return 0
+
+
+def _open_db(args: argparse.Namespace) -> Database:
+    from aquawatch.repository import Database
+
+    return Database(args.db)
+
+
+def _db(args: argparse.Namespace) -> int:
+    with _open_db(args) as db:
+        print(f"Store: {db.path} (schema version {db.schema_version()})")
+    return 0
+
+
+def _ingest(args: argparse.Namespace) -> int:
+    from aquawatch.ingest import ingest_file
+
+    with _open_db(args) as db:
+        for path in args.paths:
+            files = sorted(path.glob("*.csv")) if path.is_dir() else [path]
+            for file in files:
+                r = ingest_file(db, file)
+                print(
+                    f"{r.source}: {r.rows:,} readings ({r.new_rows:,} new), "
+                    f"{r.new_issues} new data-quality issues"
+                )
+    return 0
+
+
+def _replay(args: argparse.Namespace) -> int:
+    from aquawatch.ingest import replay
+
+    with _open_db(args) as db:
+        r = replay(db, args.dataset, until=args.until, hours=args.hours)
+        end = db.conn.execute("SELECT MAX(ts) FROM readings").fetchone()[0]
+        print(f"{r.source}: {r.new_rows:,} new readings (store now ends at {end})")
+    return 0
+
+
+def _score(args: argparse.Namespace) -> int:
+    from aquawatch.scoring import score_new_hours
+
+    with _open_db(args) as db:
+        r = score_new_hours(db, args.detector)
+        if r.nothing_new:
+            print(f"{r.detector}: nothing new to score.")
+            return 0
+        print(
+            f"{r.detector}: scored {r.hours_scored:,} readings from {r.window_start} to {r.window_end}; "
+            f"{r.alarm_hours} alarm hours; incidents: {r.incidents_created} new, "
+            f"{r.incidents_updated} updated (run {r.run_id})"
+        )
+    return 0
+
+
+def _status(args: argparse.Namespace) -> int:
+    from aquawatch.repository import DataQualityRepo, IncidentRepo, ReadingsRepo, RunRepo
+
+    with _open_db(args) as db:
+        summary = ReadingsRepo(db).summary()
+        if summary.empty:
+            print(f"Store {db.path} is empty. Run `aquawatch ingest` or `aquawatch replay`.")
+            return 0
+        latest = pd.Timestamp(summary["last"].max())
+        behind = (latest - pd.to_datetime(summary["last"])) / pd.Timedelta(hours=1)
+        summary["hours_behind"] = behind.astype(int)
+        print(f"Store: {db.path}")
+        print()
+        print("Readings per zone (hours_behind = data freshness vs the newest zone):")
+        print(summary.to_string(index=False))
+
+        incidents = IncidentRepo(db).all()
+        print()
+        counts = ", ".join(f"{k}: {v}" for k, v in incidents["status"].value_counts().items())
+        print(f"Incidents: {len(incidents)}" + (f" ({counts})" if counts else ""))
+        if len(incidents):
+            top = incidents.head(5)[["zone", "start_ts", "end_ts", "hours", "est_volume", "status"]]
+            print(top.round({"est_volume": 0}).to_string(index=False))
+
+        issues = DataQualityRepo(db).all()
+        print()
+        print(f"Data-quality issues: {len(issues)}")
+        if len(issues):
+            print(issues[["zone", "kind", "start_ts", "end_ts", "detail"]].tail(5).to_string(index=False))
+
+        runs = RunRepo(db).all()
+        print()
+        print("Last runs:")
+        print(runs[["run_id", "kind", "detector", "data_end", "rows"]].tail(3).to_string(index=False))
     return 0
 
 
@@ -185,6 +293,34 @@ def build_parser() -> argparse.ArgumentParser:
     sz = sub.add_parser("sizing", help="DMA sizing study (docs/DMA_SIZING.md).")
     sz.add_argument("step", choices=["simulate", "analyse"])
     sz.set_defaults(func=_sizing)
+
+    db_help = "SQLite store to use (default [database] path in configs/default.toml)."
+
+    dbp = sub.add_parser("db", help="Create or migrate the operational store.")
+    dbp.add_argument("--db", type=Path, help=db_help)
+    dbp.set_defaults(func=_db)
+
+    ing = sub.add_parser("ingest", help="Validate and load CSV exports (files or folders) into the store.")
+    ing.add_argument("paths", nargs="+", type=Path)
+    ing.add_argument("--db", type=Path, help=db_help)
+    ing.set_defaults(func=_ingest)
+
+    rp = sub.add_parser("replay", help="Feed a simulated dataset into the store as a fake live feed.")
+    rp.add_argument("--dataset", choices=["simulated", "intermittent"], default="simulated")
+    when = rp.add_mutually_exclusive_group(required=True)
+    when.add_argument("--until", type=_iso_datetime, help="Load everything up to this time.")
+    when.add_argument("--hours", type=int, help="Load this many more hours after what the store holds.")
+    rp.add_argument("--db", type=Path, help=db_help)
+    rp.set_defaults(func=_replay)
+
+    sc = sub.add_parser("score", help="Score new hours in the store and update incidents (run hourly).")
+    sc.add_argument("--detector", help="Detector name (default [scoring] detector).")
+    sc.add_argument("--db", type=Path, help=db_help)
+    sc.set_defaults(func=_score)
+
+    stp = sub.add_parser("status", help="Data freshness, incidents, data-quality issues and recent runs.")
+    stp.add_argument("--db", type=Path, help=db_help)
+    stp.set_defaults(func=_status)
 
     cf = sub.add_parser("config", help="Show the effective settings and their fingerprint.")
     cf.set_defaults(func=_config)

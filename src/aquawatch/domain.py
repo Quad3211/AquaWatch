@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -136,7 +137,8 @@ class RunInfo:
         created = datetime.now(UTC)
         version = code_version()
         return RunInfo(
-            run_id=f"{created:%Y%m%dT%H%M%SZ}-{settings_fingerprint[:6]}-{version[:7]}",
+            # The random suffix keeps ids unique even for runs started in the same second.
+            run_id=f"{created:%Y%m%dT%H%M%SZ}-{settings_fingerprint[:6]}-{version[:7]}-{uuid.uuid4().hex[:6]}",
             created_utc=created.isoformat(timespec="seconds"),
             dataset=dataset,
             data_start=str(data_start),

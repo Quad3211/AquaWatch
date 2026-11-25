@@ -96,6 +96,10 @@ To let the Cursor CLI agent work on the repo with the project's limits, put `CUR
 
 [docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md) lays out the path from this prototype to a pilot-ready system, step by step: package layout, a detector interface, walk-forward evaluation, supply cuts, storage, a scoring job, an incident workflow, an API, deployment and the pilot runbook.
 
+## Running it as a service
+
+`aquawatch ingest` / `replay` load data into a local SQLite store, `aquawatch score` (run hourly) raises and extends incidents, and `aquawatch status` shows data freshness and open incidents. See [docs/DATA_PLATFORM.md](docs/DATA_PLATFORM.md).
+
 ## Model card
 
 [docs/MODEL_CARD.md](docs/MODEL_CARD.md) summarises what the detectors are for and not for, how they were trained (no labels) and tested, the key results, and the known failure modes.

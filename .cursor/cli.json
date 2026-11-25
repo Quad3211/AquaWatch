@@ -10,6 +10,8 @@
       "Shell(aquawatch:sizing analyse*)",
       "Shell(aquawatch:train*)",
       "Shell(aquawatch:evaluate*)",
+      "Shell(aquawatch:config*)",
+      "Shell(aquawatch:status*)",
       "Shell(git:status*)",
       "Shell(git:diff*)",
       "Shell(git:log*)",
@@ -55,7 +57,8 @@
       "Shell(curl)",
       "Shell(wget)",
       "Shell(Invoke-WebRequest)",
-      "WebFetch(*)"
+      "WebFetch(*)",
+      "Write(data/*.db)"
     ]
   }
 }

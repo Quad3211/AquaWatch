@@ -43,6 +43,19 @@ h = 8.0                   # alarm level (robust SDs)
 # changed at all for this many consecutive hours, or has no usable expected flow.
 flatline_hours = 6
 
+[database]
+# The operational store (aquawatch ingest / score). Relative paths are from the repo root.
+path = "data/aquawatch.db"
+
+[scoring]
+# `aquawatch score`: fit on up to training_days of history before the new hours
+# (at least min_training_days), score only hours not scored yet, and rebuild
+# incidents over the last incident_lookback_days so ongoing ones are extended.
+detector = "Vote (k of 4)"
+training_days = 56
+min_training_days = 28
+incident_lookback_days = 7
+
 [voting]
 # "Vote (k of 4)" detector: alarm when at least k of the flow + pressure rule,
 # night flow, CUSUM and Isolation Forest alarmed for the zone within the last

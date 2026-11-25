@@ -29,3 +29,10 @@ data/simulated/sizing/raw/
 .coverage.*
 coverage.xml
 htmlcov/
+
+# Operational store (aquawatch ingest / score): local data, never committed
+data/*.db
+data/*.db-journal
+
+# Scoring job logs
+logs/

@@ -42,6 +42,7 @@ aquawatch evaluate --dataset simulated                # compare every detector o
 aquawatch evaluate --dataset simulated --protocol walk-forward  # repeated folds, thresholds tuned to an alarm budget
 aquawatch evaluate --dataset intermittent             # supply lock-offs and refill surges
 aquawatch ablation                                    # does pressure / persistence / voting help?
+aquawatch replay --dataset simulated --until "2026-07-31 00:00" && aquawatch score && aquawatch status  # operational store (docs/DATA_PLATFORM.md)
 aquawatch evaluate --dataset battledim --profile rolling   # needs `aquawatch battledim fetch` + `prepare`
 aquawatch sizing analyse                              # DMA sizing study (docs/DMA_SIZING.md)
 aquawatch train                                       # recreate models/ locally
@@ -65,6 +66,8 @@ If a change is *meant* to move results, update the snapshot with
 | `src/aquawatch/domain.py` | Shared types: `LeakEvent`, `Alarm`, `Incident`, `RunInfo` |
 | `src/aquawatch/settings.py`, `configs/default.toml` | Typed, validated settings and their fingerprint |
 | `src/aquawatch/pipeline.py` | One scoring path for every detector |
+| `src/aquawatch/repository.py`, `src/aquawatch/migrations/` | SQLite store: all SQL lives here; numbered migrations |
+| `src/aquawatch/ingest.py`, `src/aquawatch/scoring.py` | Repeat-safe ingestion with data-quality records; incremental hourly scoring job |
 | `src/aquawatch/supply.py` | Supply cuts and refill surges: from `supply_on` or inferred; masked from baseline, training and alarms |
 | `src/aquawatch/sensor_health.py` | Flags suspect readings (flat-lined, zero, no baseline): never used for training; no leak alarms on dead (zero/no-baseline) ones |
 | `src/aquawatch/metrics.py` | Event-level scoring, confidence intervals, random baseline |

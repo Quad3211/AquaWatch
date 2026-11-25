@@ -112,6 +112,26 @@ class SensorHealthSettings:
 
 
 @dataclass(frozen=True)
+class DatabaseSettings:
+    path: str = "data/aquawatch.db"
+
+
+@dataclass(frozen=True)
+class ScoringSettings:
+    detector: str = "Vote (k of 4)"
+    training_days: int = 56
+    min_training_days: int = 28
+    incident_lookback_days: int = 7
+
+    def __post_init__(self) -> None:
+        _check(
+            7 <= self.min_training_days <= self.training_days,
+            "scoring needs 7 <= min_training_days <= training_days",
+        )
+        _check(self.incident_lookback_days >= 1, "scoring.incident_lookback_days must be at least 1")
+
+
+@dataclass(frozen=True)
 class VotingSettings:
     k: int = 2
     window_hours: int = 24
@@ -189,6 +209,8 @@ class Settings:
     walk_forward: WalkForwardSettings = field(default_factory=WalkForwardSettings)
     supply: SupplySettings = field(default_factory=SupplySettings)
     voting: VotingSettings = field(default_factory=VotingSettings)
+    database: DatabaseSettings = field(default_factory=DatabaseSettings)
+    scoring: ScoringSettings = field(default_factory=ScoringSettings)
     datasets: dict[str, DatasetSettings] = field(default_factory=dict)
     app: AppSettings = field(default_factory=AppSettings)
 
@@ -198,7 +220,7 @@ class Settings:
 
     def fingerprint(self) -> str:
         """Short hash of every setting that can change results (the app section is excluded)."""
-        payload = {k: v for k, v in asdict(self).items() if k != "app"}
+        payload = {k: v for k, v in asdict(self).items() if k not in ("app", "database")}
         canonical = json.dumps(payload, sort_keys=True, default=str)
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
@@ -213,6 +235,8 @@ SECTIONS = {
     "walk_forward": WalkForwardSettings,
     "supply": SupplySettings,
     "voting": VotingSettings,
+    "database": DatabaseSettings,
+    "scoring": ScoringSettings,
     "app": AppSettings,
 }
 
