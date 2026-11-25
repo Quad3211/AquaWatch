@@ -1,6 +1,7 @@
 """The `aquawatch` command line.
 
     aquawatch evaluate [--dataset demo|simulated|battledim] [--profile ...] [--cutoff ...]
+    aquawatch ablation [--dataset simulated|intermittent]   # which ingredients help?
     aquawatch train                     # save the demo Isolation Forest to models/
     aquawatch simulate [--days --seed --out]   # needs WNTR (Python <= 3.13)
     aquawatch sizing simulate|analyse   # DMA sizing study (simulate needs WNTR)
@@ -46,6 +47,13 @@ def _evaluate(args: argparse.Namespace) -> int:
         )
         return 0
     evaluate(args.dataset, cutoff=args.cutoff, profile=args.profile, detect_within=args.detect_within)
+    return 0
+
+
+def _ablation(args: argparse.Namespace) -> int:
+    from aquawatch.report import ablation
+
+    ablation(args.dataset, budget=args.budget, profile=args.profile)
     return 0
 
 
@@ -152,6 +160,12 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--test-days", type=int, help="Walk-forward: test window length in days.")
     ev.add_argument("--step-days", type=int, help="Walk-forward: how far each fold moves forward, in days.")
     ev.set_defaults(func=_evaluate)
+
+    ab = sub.add_parser("ablation", help="Walk-forward ablation: does pressure, persistence or voting help?")
+    ab.add_argument("--dataset", choices=["simulated", "intermittent"], default="simulated")
+    ab.add_argument("--budget", type=float, help="Alarms per zone-week the threshold tuning may allow.")
+    ab.add_argument("--profile", choices=["hour", "day_type", "hour_of_week", "rolling"])
+    ab.set_defaults(func=_ablation)
 
     tr = sub.add_parser("train", help="Train the demo Isolation Forest and save it to models/.")
     tr.set_defaults(func=_train)

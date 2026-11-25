@@ -96,6 +96,10 @@ To let the Cursor CLI agent work on the repo with the project's limits, put `CUR
 
 [docs/BUILD_GUIDE.md](docs/BUILD_GUIDE.md) lays out the path from this prototype to a pilot-ready system, step by step: package layout, a detector interface, walk-forward evaluation, supply cuts, storage, a scoring job, an incident workflow, an API, deployment and the pilot runbook.
 
+## Model card
+
+[docs/MODEL_CARD.md](docs/MODEL_CARD.md) summarises what the detectors are for and not for, how they were trained (no labels) and tested, the key results, and the known failure modes.
+
 ## How results are measured
 
 `aquawatch evaluate` uses one chronological train/test split. `aquawatch evaluate --protocol walk-forward` repeats it over time: each detector's threshold is tuned on a validation window to an alarm budget (no labels), then it is scored on the next unseen test window, and results are pooled over the folds ([ADR 0002](docs/adr/0002-label-free-threshold-tuning.md)).

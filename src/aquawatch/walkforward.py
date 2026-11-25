@@ -32,7 +32,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from aquawatch.detectors import METHODS, build_detectors
+from aquawatch.detectors import REGISTRY
 from aquawatch.errors import DataError
 from aquawatch.metrics import (
     HOURS_PER_WEEK,
@@ -115,6 +115,7 @@ def _evaluate_fold(
     budget: float,
     events: pd.DataFrame | None,
     detect_within: float | None,
+    detector_classes: tuple[type, ...] = REGISTRY,
 ) -> tuple[list[dict], pd.DataFrame]:
     ts = df["timestamp"]
     train = df[ts < fold.val_start]
@@ -126,7 +127,8 @@ def _evaluate_fold(
     val_f, test_f = later_f[is_val].copy(), later_f[~is_val].copy()
 
     rows = []
-    for detector in build_detectors():
+    detectors = [cls() for cls in detector_classes]
+    for detector in detectors:
         detector.fit(healthy_train)
         scores = detector.score(later_f).where(~dead)  # dead readings: unknown, never alarm
         threshold = tune_threshold(scores[is_val], val_f, budget)
@@ -135,10 +137,11 @@ def _evaluate_fold(
         rows.append(
             {"method": detector.name, "threshold": threshold, "default_threshold": detector.threshold}
         )
-    test_f["random_pred"] = random_alarms(test_f, like_col="ai_pred", seed=1000 + fold.number)
+    budget_like = "ai_pred" if "ai_pred" in test_f.columns else detectors[0].column
+    test_f["random_pred"] = random_alarms(test_f, like_col=budget_like, seed=1000 + fold.number)
 
     results = []
-    columns = {**{name: col for name, col in METHODS.items()}, RANDOM_NAME: "random_pred"}
+    columns = {**{d.name: d.column for d in detectors}, RANDOM_NAME: "random_pred"}
     thresholds = {r["method"]: r for r in rows}
     for name, col in columns.items():
         variants = [("tuned", col)] + ([("default", f"{col}_default")] if name in thresholds else [])
@@ -172,8 +175,13 @@ def run_walk_forward(
     test_days: int | None = None,
     step_days: int | None = None,
     budget: float | None = None,
+    detector_classes: tuple[type, ...] = REGISTRY,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[Fold]]:
-    """Run every fold. Returns (per-fold results, pooled results, folds)."""
+    """Run every fold. Returns (per-fold results, pooled results, folds).
+
+    ``detector_classes`` defaults to every registered detector; the ablation
+    study passes its own set.
+    """
     cfg = get_settings().walk_forward
     folds = make_folds(
         df,
@@ -186,7 +194,13 @@ def run_walk_forward(
     per_fold: list[dict] = []
     for fold in folds:
         rows, _ = _evaluate_fold(
-            df, fold, profile_by=profile_by, budget=budget, events=events, detect_within=detect_within
+            df,
+            fold,
+            profile_by=profile_by,
+            budget=budget,
+            events=events,
+            detect_within=detect_within,
+            detector_classes=detector_classes,
         )
         per_fold.extend(rows)
     table = pd.DataFrame(per_fold)
@@ -249,3 +263,16 @@ def format_pooled(pooled: pd.DataFrame) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows)
+
+
+# Ablation: which additions actually help? Each row adds one ingredient.
+def ablation_detectors() -> tuple[type, ...]:
+    from aquawatch.detectors import (
+        Cusum,
+        IsolationForestDetector,
+        IsolationForestFlowOnly,
+        IsolationForestPersistence,
+        Vote,
+    )
+
+    return (IsolationForestFlowOnly, IsolationForestDetector, IsolationForestPersistence, Cusum, Vote)

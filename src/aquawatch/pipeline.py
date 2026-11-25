@@ -13,7 +13,12 @@ from dataclasses import dataclass
 import pandas as pd
 
 from aquawatch.detectors import METHODS, build_detectors  # noqa: F401  (METHODS re-exported)
-from aquawatch.model import add_deviations, add_rolling_deviations, build_zone_hour_profile
+from aquawatch.model import (
+    add_deviations,
+    add_persistence_features,
+    add_rolling_deviations,
+    build_zone_hour_profile,
+)
 from aquawatch.sensor_health import status_over_time
 from aquawatch.settings import PROFILE_CHOICES, get_settings  # noqa: F401  (re-exported)
 from aquawatch.supply import mask_supply_rows, supply_status
@@ -22,13 +27,17 @@ from aquawatch.supply import mask_supply_rows, supply_status
 def build_features(
     train: pd.DataFrame, test: pd.DataFrame, profile_by: str | None = None
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Deviation features (expected flow/pressure and deviations) for train and test rows."""
+    """Deviation features for train and test rows: expected flow/pressure, deviations
+    and the 6 h / 24 h persistence features."""
     profile_by = profile_by or get_settings().profile.by
     if profile_by == "rolling":
         # Baseline = median of the previous weeks, updated as time moves on.
-        return add_rolling_deviations(train, test)
-    profile = build_zone_hour_profile(train, by=profile_by)
-    return add_deviations(train, profile), add_deviations(test, profile)
+        train_f, test_f = add_rolling_deviations(train, test)
+    else:
+        profile = build_zone_hour_profile(train, by=profile_by)
+        train_f, test_f = add_deviations(train, profile), add_deviations(test, profile)
+    add_persistence_features(train_f, test_f)
+    return train_f, test_f
 
 
 @dataclass

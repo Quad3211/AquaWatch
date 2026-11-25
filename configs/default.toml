@@ -43,6 +43,13 @@ h = 8.0                   # alarm level (robust SDs)
 # changed at all for this many consecutive hours, or has no usable expected flow.
 flatline_hours = 6
 
+[voting]
+# "Vote (k of 4)" detector: alarm when at least k of the flow + pressure rule,
+# night flow, CUSUM and Isolation Forest alarmed for the zone within the last
+# window_hours, and at least one of them is alarming now.
+k = 2
+window_hours = 24
+
 [supply]
 # Intermittent supply (aquawatch.supply). Supply is taken as off from a `supply_on`
 # column when the data has one, otherwise inferred: flow at or below

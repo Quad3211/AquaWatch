@@ -112,6 +112,16 @@ class SensorHealthSettings:
 
 
 @dataclass(frozen=True)
+class VotingSettings:
+    k: int = 2
+    window_hours: int = 24
+
+    def __post_init__(self) -> None:
+        _check(1 <= self.k <= 4, "voting.k must be between 1 and 4 (there are 4 voters)")
+        _check(self.window_hours >= 1, "voting.window_hours must be at least 1")
+
+
+@dataclass(frozen=True)
 class SupplySettings:
     off_flow_fraction: float = 0.05
     min_off_hours: int = 2
@@ -178,6 +188,7 @@ class Settings:
     sensor_health: SensorHealthSettings = field(default_factory=SensorHealthSettings)
     walk_forward: WalkForwardSettings = field(default_factory=WalkForwardSettings)
     supply: SupplySettings = field(default_factory=SupplySettings)
+    voting: VotingSettings = field(default_factory=VotingSettings)
     datasets: dict[str, DatasetSettings] = field(default_factory=dict)
     app: AppSettings = field(default_factory=AppSettings)
 
@@ -201,6 +212,7 @@ SECTIONS = {
     "sensor_health": SensorHealthSettings,
     "walk_forward": WalkForwardSettings,
     "supply": SupplySettings,
+    "voting": VotingSettings,
     "app": AppSettings,
 }
 

@@ -209,3 +209,23 @@ def evaluate_walk_forward(
         "\nPooled over all test windows. Each test window is unseen by training and by threshold tuning."
         "\nResults on simulated scenarios, not real utility data."
     )
+
+
+def ablation(dataset: str = "simulated", budget: float | None = None, profile: str | None = None) -> None:
+    """Walk-forward ablation: does each added ingredient (pressure, persistence, voting) help?"""
+    from aquawatch.walkforward import ablation_detectors, format_pooled, run_walk_forward
+
+    settings = get_settings()
+    path, _events_path, _truth = DATASETS[dataset]
+    df = load_sensor_csv(path)
+    _per_fold, pooled, folds = run_walk_forward(
+        df, profile_by=profile, budget=budget, detector_classes=ablation_detectors()
+    )
+    budget = settings.walk_forward.alarm_budget_per_zone_week if budget is None else budget
+    print(f"Ablation on {dataset}: walk-forward, {len(folds)} folds, thresholds tuned to {budget:g} alarm(s)")
+    print("per zone-week without labels. Rows add one ingredient at a time:")
+    print("  Isolation Forest (flow only) -> + pressure (the standard Isolation Forest) -> + persistence;")
+    print(
+        "  CUSUM on flow for reference; Vote = 2 of {flow + pressure, night flow, CUSUM, Isolation Forest}.\n"
+    )
+    print(format_pooled(pooled).to_string(index=False))

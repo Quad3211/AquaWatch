@@ -68,6 +68,10 @@ DETECTOR_HELP = {
     "CUSUM on flow": "Builds up evidence hour by hour. Catches the smallest leaks; alarms run on "
     "after a repair.",
     "Isolation Forest": "Machine-learning anomaly detector on flow and pressure deviation.",
+    "Isolation Forest + persistence": "Isolation Forest that also sees how long flow has been high "
+    "(6 h and 24 h averages).",
+    "Vote (k of 4)": "Alarms when at least 2 of flow + pressure, night flow, CUSUM and Isolation Forest "
+    "agree within 24 h. Most consistent across tests, including supply cuts.",
 }
 
 st.set_page_config(page_title="AquaWatch Jamaica", page_icon="💧", layout="wide")
@@ -110,7 +114,7 @@ with st.sidebar:
         index=names.index(cfg.app.default_detector),
         help="All detectors are scored in the Metrics tab; this one drives Overview, Alerts and Chart.",
     )
-    st.caption(DETECTOR_HELP[detector])
+    st.caption(DETECTOR_HELP.get(detector, "See docs/MODEL_CARD.md for how this detector works."))
     prefer_saved = False
     saved_model_ready = config.MODEL_PATH.exists() and config.PROFILE_PATH.exists()
     if choice != UPLOAD and DATASETS[choice]["path"] == config.DEMO_CSV and detector == "Isolation Forest":

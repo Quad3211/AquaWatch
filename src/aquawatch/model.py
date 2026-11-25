@@ -165,21 +165,50 @@ def add_deviations(frame: pd.DataFrame, profile: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+PERSISTENCE_COLS = ["flow_dev_6h", "flow_dev_24h"]
+
+
+def add_persistence_features(history: pd.DataFrame, frame: pd.DataFrame) -> None:
+    """Add 6-hour and 24-hour trailing means of the flow deviation, in place.
+
+    A leak is a lasting shift; one unusual hour is often noise. These features
+    let a detector see how long flow has been high. Computed over history and
+    frame together (past values only) so the first test hours have a full
+    window; blank (masked) hours are skipped.
+    """
+    both = pd.concat(
+        [history[["zone", "timestamp", "flow_rel_dev"]], frame[["zone", "timestamp", "flow_rel_dev"]]],
+        keys=["history", "frame"],
+    ).reset_index(level=0, names="_part")
+    both = both.reset_index(names="_row").sort_values(["zone", "timestamp"])
+    grouped = both.groupby("zone")["flow_rel_dev"]
+    both["flow_dev_6h"] = grouped.transform(lambda s: s.rolling(6, min_periods=3).mean())
+    both["flow_dev_24h"] = grouped.transform(lambda s: s.rolling(24, min_periods=6).mean())
+    for part, target in (("history", history), ("frame", frame)):
+        values = both[both["_part"] == part].set_index("_row")
+        for col in PERSISTENCE_COLS:
+            target[col] = values[col].reindex(target.index)
+
+
 def train_isolation_forest(
     train_features: pd.DataFrame,
     *,
     n_estimators: int | None = None,
     contamination: float | None = None,
     random_state: int | None = None,
+    features: list[str] | tuple[str, ...] | None = None,
 ) -> IsolationForest:
-    """Fit Isolation Forest on normal deviation features only (no labels)."""
+    """Fit Isolation Forest on normal deviation features only (no labels).
+
+    ``features`` defaults to flow and pressure deviation (``FEATURE_COLS``).
+    """
     cfg = get_settings().isolation_forest
     model = IsolationForest(
         n_estimators=n_estimators if n_estimators is not None else cfg.n_estimators,
         contamination=contamination if contamination is not None else cfg.contamination,
         random_state=random_state if random_state is not None else cfg.random_state,
     )
-    model.fit(train_features[FEATURE_COLS])
+    model.fit(train_features[list(features or FEATURE_COLS)])
     return model
 
 

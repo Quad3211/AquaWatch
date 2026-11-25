@@ -115,6 +115,26 @@ By supply type (with handling):
 - **Night flow is the weak point in intermittent zones** (1/8): cuts at night blank out the window it relies on. A utility with night-time lock-offs should not rely on night flow in those zones.
 - Leaks that start during a cut or a refill are only seen once supply is back to normal.
 
+## Ablation: does each ingredient help? (`aquawatch ablation`)
+Walk-forward results, with thresholds tuned to 1 alarm per zone-week (25 test leaks per dataset), given as leaks caught / false alarms per zone-week:
+
+| Detector | Standard: tuned | Standard: default | Intermittent supply: tuned | Intermittent supply: default |
+|---|---|---|---|---|
+| Isolation Forest (flow only) | 0/25 / 0.00 † | 23/25 / 0.72 | 16/25 / 0.00 | 19/25 / 0.00 |
+| + pressure (standard Isolation Forest) | 11/25 / 0.10 | 22/25 / 0.80 | 14/25 / 0.15 | 16/25 / 0.60 |
+| + persistence (6 h and 24 h mean deviation) | 17/25 / 0.12 | 14/25 / 0.05 | 15/25 / 0.20 | 11/25 / 0.07 |
+| CUSUM on flow (reference) | 24/25 / 0.28 | 25/25 / 0.62 | 18/25 / 0.42 | 24/25 / 0.47 |
+| **Vote (2 of 4)** | 23/25 / 0.35 | 24/25 / 0.50 | **23/25 / 0.20** | 23/25 / 0.17 |
+| Random (same budget) | 7/25 / 0.90 | — | 6/25 / 0.75 | — |
+
+† No threshold met the budget on the validation windows, so tuning fell back to the strictest and raised no alarms. That is a limit of tuning to a fixed budget, not of the features.
+
+What this shows:
+- **Pressure does not help Isolation Forest here.** It is roughly neutral on the standard network and harmful under intermittent supply, where neighbours' refills move pressure on the shared main.
+- **Persistence helps tuned Isolation Forest** (11 → 17 leaks on the standard network at similar false alarms), but it is still behind CUSUM, which accumulates evidence over time by design.
+- **The vote is the most consistent detector:** 23/25 on both networks, with the lowest false alarms under intermittent supply.
+- Following the guide's rule that only changes that beat the baseline become defaults, the standard Isolation Forest keeps its features. Persistence and the vote are added as separate detectors.
+
 ## Known limits (not yet simulated)
 - Intermittent supply and lock-off schedules, which are common in Jamaica
 - Theft or unexplained consumption
