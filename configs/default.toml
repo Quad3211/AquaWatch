@@ -43,6 +43,18 @@ h = 8.0                   # alarm level (robust SDs)
 # changed at all for this many consecutive hours, or has no usable expected flow.
 flatline_hours = 6
 
+[supply]
+# Intermittent supply (aquawatch.supply). Supply is taken as off from a `supply_on`
+# column when the data has one, otherwise inferred: flow at or below
+# off_flow_fraction x the zone's typical flow for min_off_hours..max_off_hours
+# consecutive hours (longer zero runs are treated as a dead meter). The off hours
+# and the first refill_hours after supply returns are left out of the baseline
+# and training and never raise a leak alarm.
+off_flow_fraction = 0.05
+min_off_hours = 2
+max_off_hours = 24
+refill_hours = 4
+
 [walk_forward]
 # `aquawatch evaluate --protocol walk-forward`: train on everything before each
 # validation window, tune each detector's threshold on the validation window to
@@ -59,6 +71,9 @@ cutoff = "2026-11-11"
 
 [datasets.simulated]
 cutoff = "2026-07-31"     # 60 days to learn from, 60 days held out
+
+[datasets.intermittent]
+cutoff = "2026-07-31"     # same network and split as `simulated`, zones 04-05 on lock-offs
 
 [datasets.battledim]
 cutoff = "2019-01-01"     # train on 2018, test on 2019, as in the competition

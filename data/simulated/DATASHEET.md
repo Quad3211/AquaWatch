@@ -84,6 +84,37 @@ What this shows:
 - **Single splits can mislead.** Per-fold recall ranges widely (for example 25–50% for tuned Isolation Forest, 0–67% for the tuned flow + pressure rule), which is why the pooled counts with confidence intervals are the numbers to quote.
 - Every detector beats random alarms with the same budget on both leaks caught and false alarms.
 
+## Intermittent-supply scenario (`data/simulated/intermittent/`)
+This is the same network and leak model, with **irregular supply lock-offs in zones 04 and 05**, as with NWC drought schedules. Regenerate it with:
+`uv run --no-project --python 3.12 --with wntr==1.5.0 --with six --with-editable . aquawatch simulate --scenario intermittent` (seed 21).
+
+- On about 40% of days, after the warm-up, supply to each of those zones is cut for a random 6–12 hours starting at a random hour. They are supplied 85–87% of the time.
+- **During a cut** the inlet meter reads 0 and pressure falls to about 0.5 m. A `supply_on` column (1/0) records the schedule.
+- **Refill surge:** the demand customers could not take is drawn back over the 3 hours after supply returns, front-loaded, modelling rooftop tanks. In the first hour back, inflow averages about 4.6 times normal (264 against 57 m³/h).
+- Approximation: the cut is applied to demand and readings, not by closing the pipe in the hydraulic model, so a leak "running" during a cut is labelled but has no measurable flow.
+
+**Supply handling** (`src/aquawatch/supply.py`, `[supply]` settings):
+- Supply status comes from `supply_on` when present. Otherwise it is inferred: flow at most 5% of the zone's typical flow for 2–24 hours means a cut. Zero runs longer than 24 hours are left to sensor health as a dead meter. On this dataset the inference matches the true schedule exactly.
+- Hours with supply off, and the first 4 hours after it returns, are **left out of the expected-flow profile and training, and never raise a leak alarm**. They are not reported as sensor faults.
+- **Shared-network pressure:** a refill in zones 04–05 lowers pressure across the shared trunk main. Isolation Forest's label-free training filter used to drop those hours as unusual, so 96% of its false alarms in the *continuous* zones started while a neighbour was cut off or refilling. Hours with any network supply event are now always kept in training.
+
+Results (`aquawatch evaluate --dataset intermittent`, last 60 days, 20 leaks), false alarms per zone-week:
+
+| Method | Without supply handling | **With supply handling** | Leaks caught (with) |
+|---|---|---|---|
+| Simple flow rule | 0.9 | **0.0** | 15/20 |
+| Flow + pressure rule | 1.1 | **0.2** | 19/20 |
+| Night flow (MNF) | 0.2 | **0.0** | 12/20 |
+| CUSUM on flow | 1.0 | **0.3** | 20/20 |
+| Isolation Forest | 4.9 | **0.5** | 13/20 |
+| Random (same budget as AI) | 5.2 | 1.1 | 10/20 |
+
+By supply type (with handling):
+- **Intermittent zones (8 leaks):** CUSUM catches 8/8, the flow + pressure rule 7/8, the simple rule 6/8, Isolation Forest 5/8.
+- **Continuous zones (12 leaks):** CUSUM and the flow + pressure rule catch 12/12, night flow 11/12.
+- **Night flow is the weak point in intermittent zones** (1/8): cuts at night blank out the window it relies on. A utility with night-time lock-offs should not rely on night flow in those zones.
+- Leaks that start during a cut or a refill are only seen once supply is back to normal.
+
 ## Known limits (not yet simulated)
 - Intermittent supply and lock-off schedules, which are common in Jamaica
 - Theft or unexplained consumption

@@ -45,6 +45,13 @@ DATASETS = {
         "flow_unit": "m³/h",
         "pressure_unit": "m",
     },
+    "Simulated network with supply lock-offs (zones 04-05)": {
+        "path": config.SIM_INTERMITTENT_CSV,
+        "cutoff": cfg.dataset("intermittent").cutoff,
+        "events": config.SIM_INTERMITTENT_EVENTS_CSV,
+        "flow_unit": "m³/h",
+        "pressure_unit": "m",
+    },
     "Original demo CSV (14 days, 6 events)": {
         "path": config.DEMO_CSV,
         "cutoff": cfg.dataset("demo").cutoff,
@@ -228,6 +235,26 @@ with tab_overview:
             by_zone.rename(columns={"volume": f"est. extra water ({volume_unit})"}),
             hide_index=True,
             width="stretch",
+        )
+    if scored["supply_off"].any():
+        supply_hours = (
+            scored.groupby("zone")
+            .agg(
+                supply_hours=("supply_off", lambda off: int((~off).sum())),
+                cut_hours=("supply_off", "sum"),
+                refill_hours=("refill", "sum"),
+            )
+            .assign(share_supplied=lambda d: d["supply_hours"] / (d["supply_hours"] + d["cut_hours"]))
+            .reset_index()
+        )
+        st.markdown("**Supply hours** (cuts and the refill hours after them raise no leak alarms)")
+        st.dataframe(
+            supply_hours,
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "share_supplied": st.column_config.NumberColumn("share supplied", format="percent")
+            },
         )
 
 # ---------------------------------------------------------------- alerts

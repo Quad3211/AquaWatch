@@ -112,6 +112,21 @@ class SensorHealthSettings:
 
 
 @dataclass(frozen=True)
+class SupplySettings:
+    off_flow_fraction: float = 0.05
+    min_off_hours: int = 2
+    max_off_hours: int = 24
+    refill_hours: int = 4
+
+    def __post_init__(self) -> None:
+        _check(0 < self.off_flow_fraction < 0.5, "supply.off_flow_fraction must be between 0 and 0.5")
+        _check(
+            1 <= self.min_off_hours <= self.max_off_hours, "supply needs 1 <= min_off_hours <= max_off_hours"
+        )
+        _check(self.refill_hours >= 0, "supply.refill_hours must be >= 0")
+
+
+@dataclass(frozen=True)
 class WalkForwardSettings:
     train_days: int = 42
     val_days: int = 14
@@ -162,6 +177,7 @@ class Settings:
     cusum: CusumSettings = field(default_factory=CusumSettings)
     sensor_health: SensorHealthSettings = field(default_factory=SensorHealthSettings)
     walk_forward: WalkForwardSettings = field(default_factory=WalkForwardSettings)
+    supply: SupplySettings = field(default_factory=SupplySettings)
     datasets: dict[str, DatasetSettings] = field(default_factory=dict)
     app: AppSettings = field(default_factory=AppSettings)
 
@@ -184,6 +200,7 @@ SECTIONS = {
     "cusum": CusumSettings,
     "sensor_health": SensorHealthSettings,
     "walk_forward": WalkForwardSettings,
+    "supply": SupplySettings,
     "app": AppSettings,
 }
 

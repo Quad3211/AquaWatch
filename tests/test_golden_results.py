@@ -25,6 +25,7 @@ FIELDS = ["events_total", "events_detected", "alarm_episodes", "false_episodes",
 DATASETS = {
     "demo": (config.DEMO_CSV, get_settings().dataset("demo").cutoff),
     "simulated": (config.SIM_CSV, get_settings().dataset("simulated").cutoff),
+    "intermittent": (config.SIM_INTERMITTENT_CSV, get_settings().dataset("intermittent").cutoff),
 }
 
 

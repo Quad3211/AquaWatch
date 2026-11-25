@@ -139,6 +139,12 @@ def select_typical_rows(features: pd.DataFrame, z_cutoff: float | None = None) -
         robust_z = 0.6745 * (features[col] - median) / mad.replace(0, float("nan"))
         keep &= robust_z.abs().fillna(0) <= cutoff
         keep &= features[col].notna()  # rows with an unknown deviation are never "typical"
+    if "network_supply_event" in features.columns:
+        # Hours when some zone on the shared network is cut off or refilling shift
+        # pressure everywhere. They are normal operation, not leaks, so keep them
+        # even though they look unusual; otherwise the model never learns them.
+        complete = features[FEATURE_COLS].notna().all(axis=1)
+        keep |= features["network_supply_event"].astype(bool) & complete
     typical = features[keep]
     if typical.empty:
         raise DataError("Robust filter removed every training row; check the data.")

@@ -43,6 +43,50 @@
       "repeat_episodes": 0
     }
   },
+  "intermittent": {
+    "CUSUM on flow": {
+      "alarm_episodes": 34,
+      "events_detected": 20,
+      "events_total": 20,
+      "false_episodes": 11,
+      "repeat_episodes": 0
+    },
+    "Flow + pressure rule": {
+      "alarm_episodes": 79,
+      "events_detected": 19,
+      "events_total": 20,
+      "false_episodes": 7,
+      "repeat_episodes": 0
+    },
+    "Isolation Forest": {
+      "alarm_episodes": 62,
+      "events_detected": 13,
+      "events_total": 20,
+      "false_episodes": 22,
+      "repeat_episodes": 0
+    },
+    "Night flow (MNF)": {
+      "alarm_episodes": 27,
+      "events_detected": 12,
+      "events_total": 20,
+      "false_episodes": 2,
+      "repeat_episodes": 0
+    },
+    "Random alarms (same budget as AI)": {
+      "alarm_episodes": 62,
+      "events_detected": 10,
+      "events_total": 20,
+      "false_episodes": 48,
+      "repeat_episodes": 0
+    },
+    "Simple flow rule": {
+      "alarm_episodes": 49,
+      "events_detected": 15,
+      "events_total": 20,
+      "false_episodes": 0,
+      "repeat_episodes": 0
+    }
+  },
   "simulated": {
     "CUSUM on flow": {
       "alarm_episodes": 37,

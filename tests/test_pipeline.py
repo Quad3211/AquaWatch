@@ -194,7 +194,7 @@ def test_app_runs_for_every_dataset_and_detector():
     from aquawatch.metrics import METHODS
 
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300).run()
-    for dataset in at.sidebar.radio[0].options[:2]:  # the two built-in datasets
+    for dataset in at.sidebar.radio[0].options[:3]:  # the three built-in datasets
         at.sidebar.radio[0].set_value(dataset).run()
         for detector in METHODS:
             at.sidebar.selectbox[0].set_value(detector).run()

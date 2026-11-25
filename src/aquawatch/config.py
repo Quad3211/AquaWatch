@@ -25,6 +25,10 @@ LEGACY_DEMO_CSV = DEMO_CSV  # alias while data/demo/ is introduced
 SIM_DIR = DATA_DIR / "simulated"
 SIM_CSV = SIM_DIR / "aquawatch_wntr_readings.csv"
 SIM_EVENTS_CSV = SIM_DIR / "aquawatch_wntr_events.csv"
+# Same network with irregular supply lock-offs in zones 04 and 05 (build guide B2).
+SIM_INTERMITTENT_DIR = SIM_DIR / "intermittent"
+SIM_INTERMITTENT_CSV = SIM_INTERMITTENT_DIR / "aquawatch_wntr_readings.csv"
+SIM_INTERMITTENT_EVENTS_CSV = SIM_INTERMITTENT_DIR / "aquawatch_wntr_events.csv"
 
 # BattLeDIM 2020 benchmark (scripts/fetch_battledim.py + prepare_battledim.py).
 # Downloaded and derived files stay in data/external/ (gitignored).

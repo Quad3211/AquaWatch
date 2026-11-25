@@ -43,8 +43,7 @@ from aquawatch.metrics import (
     proportion_ci,
     random_alarms,
 )
-from aquawatch.pipeline import build_features
-from aquawatch.sensor_health import status_over_time
+from aquawatch.pipeline import prepare
 from aquawatch.settings import get_settings
 
 # Candidate thresholds are taken from these quantiles of the validation scores.
@@ -120,10 +119,9 @@ def _evaluate_fold(
     ts = df["timestamp"]
     train = df[ts < fold.val_start]
     later = df[(ts >= fold.val_start) & (ts < fold.test_end)]
-    train_f, later_f = build_features(train, later, profile_by)
-    train_status, later_status = status_over_time(train_f, later_f)
-    healthy_train = train_f[~train_status["sensor_suspect"]]
-    dead = later_status["sensor_dead"]
+    prepared = prepare(train, later, profile_by)
+    later_f, healthy_train = prepared.later, prepared.healthy_train
+    dead = prepared.no_alarm  # dead sensor, supply off or refilling: never alarm
     is_val = later_f["timestamp"] < fold.test_start
     val_f, test_f = later_f[is_val].copy(), later_f[~is_val].copy()
 

@@ -20,6 +20,7 @@ from aquawatch.metrics import (
     METHODS,
     compare_methods,
     detection_by_leak_size,
+    event_scores,
     format_comparison,
     true_events,
 )
@@ -31,8 +32,40 @@ from aquawatch.settings import get_settings
 DATASETS = {
     "demo": (config.DEMO_CSV, None, False),
     "simulated": (config.SIM_CSV, config.SIM_EVENTS_CSV, False),
+    "intermittent": (config.SIM_INTERMITTENT_CSV, config.SIM_INTERMITTENT_EVENTS_CSV, False),
     "battledim": (config.BATTLEDIM_CSV, config.BATTLEDIM_EVENTS_CSV, True),
 }
+
+
+def by_supply_type(
+    scored: pd.DataFrame, events: pd.DataFrame | None, detect_within: float | None
+) -> pd.DataFrame | None:
+    """Leaks caught and false alarms per detector, for intermittent vs continuous zones.
+
+    Returns None when no zone had a supply cut.
+    """
+    if "supply_off" not in scored.columns or not scored["supply_off"].any():
+        return None
+    intermittent = set(scored.loc[scored["supply_off"], "zone"])
+    rows = []
+    for label, zones in (
+        ("intermittent", intermittent),
+        ("continuous", set(scored["zone"]) - intermittent),
+    ):
+        part = scored[scored["zone"].isin(zones)]
+        if part.empty:
+            continue
+        for name, col in METHODS.items():
+            stats = event_scores(part, col, events=events, detect_within_hours=detect_within)
+            rows.append(
+                {
+                    "zones": f"{label} ({len(zones)})",
+                    "method": name,
+                    "leaks caught": f"{stats['events_detected']}/{stats['events_total']}",
+                    "false alarms per zone-week": f"{stats['false_alarms_per_zone_week']:.2f}",
+                }
+            )
+    return pd.DataFrame(rows)
 
 
 def evaluate(
@@ -88,6 +121,11 @@ def evaluate(
     print(f"Held-out injected anomaly readings: {int(test['simulated_leak_label'].sum())}")
     print()
     print(table.to_string(index=False))
+    supply_breakdown = by_supply_type(scored, truth, detect_within)
+    if supply_breakdown is not None:
+        print()
+        print("By supply type (zones with any supply cut vs continuous supply):")
+        print(supply_breakdown.to_string(index=False))
 
     if events is not None:
         sizes = detection_by_leak_size(

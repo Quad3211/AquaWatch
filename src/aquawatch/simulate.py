@@ -106,6 +106,16 @@ class SimConfig:
     leak_sizes_m3h: tuple[float, ...] | None = None
     # Scale pipe diameters with zone size so bigger zones are not throttled.
     scale_pipes: bool = False
+    # --- Intermittent supply (build guide B2); empty = continuous supply everywhere ---
+    # Zones (0-based indexes) that get irregular lock-offs: on a share of days the
+    # supply is cut for a random 6-12 h. While it is off the inlet meter reads 0 and
+    # pressure falls to near 0. When it returns, the water customers could not take
+    # (stored in rooftop tanks, a common Jamaican set-up) is drawn over
+    # ``refill_hours``: the refill surge that looks like a leak to a naive detector.
+    lockoff_zones: tuple[int, ...] = ()
+    lockoff_day_probability: float = 0.4
+    lockoff_hours: tuple[int, int] = (6, 12)
+    refill_hours: int = 3
 
     def __post_init__(self) -> None:
         if not self.zone_names:
@@ -125,6 +135,43 @@ class Zone:
     pressure_node: str
     junctions: list[str]
     mean_inflow_m3h: float
+    supply_on: np.ndarray | None = None  # hourly 1/0; None = continuous supply
+
+
+def lockoff_schedule(cfg: SimConfig, rng: np.random.Generator) -> np.ndarray:
+    """Hourly supply status (1 = on) with irregular lock-offs after the warm-up days."""
+    supply = np.ones(cfg.hours, dtype=int)
+    lo, hi = cfg.lockoff_hours
+    for day in range(cfg.warmup_days, cfg.days):
+        if rng.random() < cfg.lockoff_day_probability:
+            start = day * 24 + int(rng.integers(0, 24))
+            supply[start : min(cfg.hours, start + int(rng.integers(lo, hi + 1)))] = 0
+    return supply
+
+
+def apply_lockoffs(multipliers: np.ndarray, supply_on: np.ndarray, refill_hours: int) -> np.ndarray:
+    """No demand while supply is off; the missed demand is drawn back once it returns.
+
+    Each off-period's missed volume is spread over the first ``refill_hours``
+    hours of supply afterwards (front-loaded: tanks fill fastest at first).
+    """
+    out = multipliers * supply_on
+    weights = np.arange(refill_hours, 0, -1, dtype=float)
+    weights /= weights.sum()
+    hour = 0
+    while hour < len(supply_on):
+        if supply_on[hour] == 0:
+            end = hour
+            while end < len(supply_on) and supply_on[end] == 0:
+                end += 1
+            missed = multipliers[hour:end].sum()
+            for k, w in enumerate(weights):
+                if end + k < len(out) and supply_on[end + k] == 1:
+                    out[end + k] += missed * w
+            hour = end
+        else:
+            hour += 1
+    return out
 
 
 def demand_multipliers(
@@ -185,6 +232,7 @@ def build_network(cfg: SimConfig, rng: np.random.Generator) -> tuple[Any, list[Z
                 "zone_day": np.repeat(rng.normal(1.0, 0.05, cfg.days), 24),
                 "zone_hour": rng.lognormal(0.0, 0.02, cfg.hours),
             }
+        supply_on = lockoff_schedule(cfg, rng) if z in cfg.lockoff_zones else None
         size_scale = np.sqrt(mean_inflow / 50.0) if cfg.scale_pipes else 1.0
         grid_d = float(np.clip(0.15 * size_scale, 0.08, 0.40))
         inlet_d = float(np.clip(0.25 * size_scale, 0.12, 0.60))
@@ -192,7 +240,10 @@ def build_network(cfg: SimConfig, rng: np.random.Generator) -> tuple[Any, list[Z
             for j in range(cfg.grid):
                 node = f"Z{z + 1}_{i}{j}"
                 pattern = f"pat_{node}"
-                wn.add_pattern(pattern, demand_multipliers(cfg, rng, **noise_args).tolist())
+                multipliers = demand_multipliers(cfg, rng, **noise_args)
+                if supply_on is not None:
+                    multipliers = apply_lockoffs(multipliers, supply_on, cfg.refill_hours)
+                wn.add_pattern(pattern, multipliers.tolist())
                 elevation = cfg.zone_elevations_m[z] + rng.uniform(0, 6) + 1.5 * (i + j)
                 wn.add_junction(
                     node,
@@ -226,7 +277,7 @@ def build_network(cfg: SimConfig, rng: np.random.Generator) -> tuple[Any, list[Z
         inlet = f"INLET_Z{z + 1}"
         wn.add_pipe(inlet, trunk, f"Z{z + 1}_00", length=600, diameter=inlet_d, roughness=110)
         far = f"Z{z + 1}_{cfg.grid - 1}{cfg.grid - 1}"
-        zones.append(Zone(cfg.zone_names[z], inlet, far, names, cfg.zone_mean_inflow_m3h[z]))
+        zones.append(Zone(cfg.zone_names[z], inlet, far, names, cfg.zone_mean_inflow_m3h[z], supply_on))
 
     opts = wn.options
     opts.time.duration = (cfg.hours - 1) * SECONDS_PER_HOUR
@@ -365,6 +416,13 @@ def run(cfg: SimConfig | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
             active = leak_flow[ev.node].to_numpy() > 1e-4
             frame.loc[active, "simulated_leak_label"] = 1
             frame.loc[active, "simulated_event_id"] = ev.event_id
+        if cfg.lockoff_zones:
+            on = zone.supply_on if zone.supply_on is not None else np.ones(len(times), dtype=int)
+            off = on[: len(times)] == 0
+            # Supply cut: the inlet meter sees no flow and the empty main has almost no pressure.
+            frame.loc[off, "flow_index"] = 0.0
+            frame.loc[off, "pressure_index"] = rng.normal(0.5, 0.3, int(off.sum()))
+            frame["supply_on"] = on[: len(times)]
         frames.append(frame)
 
     readings = pd.concat(frames, ignore_index=True)
@@ -372,6 +430,8 @@ def run(cfg: SimConfig | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     readings["pressure_index"] = readings["pressure_index"].clip(lower=0).round(3)
     readings.insert(4, "hour", readings["timestamp"].dt.hour)
 
+    if cfg.lockoff_zones:
+        readings["supply_on"] = readings["supply_on"].astype(int)
     events = plan.copy()
     events["start"] = pd.Timestamp(cfg.start) + pd.to_timedelta(events["start_hour"], unit="h")
     events["end"] = pd.Timestamp(cfg.start) + pd.to_timedelta(events["end_hour"], unit="h")

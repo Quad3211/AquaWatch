@@ -8,12 +8,15 @@ then fits and runs every detector in ``aquawatch.detectors.REGISTRY``.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pandas as pd
 
 from aquawatch.detectors import METHODS, build_detectors  # noqa: F401  (METHODS re-exported)
 from aquawatch.model import add_deviations, add_rolling_deviations, build_zone_hour_profile
 from aquawatch.sensor_health import status_over_time
 from aquawatch.settings import PROFILE_CHOICES, get_settings  # noqa: F401  (re-exported)
+from aquawatch.supply import mask_supply_rows, supply_status
 
 
 def build_features(
@@ -28,22 +31,79 @@ def build_features(
     return add_deviations(train, profile), add_deviations(test, profile)
 
 
+@dataclass
+class Prepared:
+    """Features for one train/later split, with supply and sensor-health status.
+
+    ``train`` and ``later`` are deviation features. On masked rows (supply off
+    or refilling) flow, pressure and deviations are blank (NaN), so detectors
+    see nothing there; the raw readings are kept in ``_raw_flow`` and
+    ``_raw_pressure`` for display. ``later`` also carries the status columns
+    ``supply_off``, ``refill``, ``sensor_suspect`` and ``sensor_dead``.
+    """
+
+    train: pd.DataFrame
+    later: pd.DataFrame
+    healthy_train: pd.DataFrame
+    no_alarm: pd.Series  # aligned to ``later``: dead sensor, supply off or refilling
+
+
+def prepare(train: pd.DataFrame, later: pd.DataFrame, profile_by: str | None = None) -> Prepared:
+    """Supply status, masking, deviation features and sensor health, shared by every evaluation."""
+    supply = supply_status(pd.concat([train, later], ignore_index=True))
+    split = len(train)
+
+    def with_status(frame: pd.DataFrame, part: pd.DataFrame) -> pd.DataFrame:
+        status = part.set_axis(frame.index)
+        tagged = frame.assign(
+            supply_off=status["supply_off"],
+            refill=status["refill"],
+            _raw_flow=frame["flow_index"],
+            _raw_pressure=frame["pressure_index"],
+        )
+        return mask_supply_rows(tagged, status["supply_off"] | status["refill"])
+
+    train_f, later_f = build_features(
+        with_status(train, supply.iloc[:split]), with_status(later, supply.iloc[split:]), profile_by
+    )
+    for frame in (train_f, later_f):
+        # Network-wide context: is any zone cut off or refilling at this hour?
+        masked = frame["supply_off"] | frame["refill"]
+        frame["network_supply_event"] = masked.groupby(frame["timestamp"]).transform("any")
+    train_health, later_health = status_over_time(train_f, later_f)
+    train_masked = train_f["supply_off"] | train_f["refill"]
+    later_masked = later_f["supply_off"] | later_f["refill"]
+    # Supply cuts are not sensor faults: blank readings there are expected.
+    later_f["sensor_suspect"] = later_health["sensor_suspect"] & ~later_masked
+    later_f["sensor_dead"] = later_health["sensor_dead"] & ~later_masked
+    healthy_train = train_f[~(train_health["sensor_suspect"] & ~train_masked) & ~train_masked]
+    return Prepared(train_f, later_f, healthy_train, later_f["sensor_dead"] | later_masked)
+
+
+def restore_readings(frame: pd.DataFrame) -> pd.DataFrame:
+    """Put the raw flow and pressure back (for tables and charts) and drop the helper columns."""
+    out = frame.copy()
+    out["flow_index"] = out.pop("_raw_flow")
+    out["pressure_index"] = out.pop("_raw_pressure")
+    return out
+
+
 def score_all_methods(train: pd.DataFrame, test: pd.DataFrame, profile_by: str | None = None) -> pd.DataFrame:
     """Fit every registered detector on the training window (no labels) and add its
     alarms (``<column>``) and scores (``<column>_score``) to the test rows.
 
-    Sensor health (see ``aquawatch.sensor_health``): suspect readings
-    (flat-lined, zero or without a baseline) are left out of training, and dead
-    readings (zero flow or no baseline) never raise a leak alarm. Non-zero
-    flat-lines still alarm, so a real leak on a coarse meter is not hidden.
+    - Sensor health (``aquawatch.sensor_health``): suspect readings are left out
+      of training, and dead readings (zero flow or no baseline) never alarm.
+      Non-zero flat-lines still alarm, so a real leak on a coarse meter is not
+      hidden.
+    - Intermittent supply (``aquawatch.supply``): hours with supply off and the
+      refill hours after it are left out of the baseline and training and never
+      alarm, so a refill surge is not mistaken for a burst.
     """
-    train_features, scored = build_features(train, test, profile_by)
-    train_status, test_status = status_over_time(train_features, scored)
-    healthy_train = train_features[~train_status["sensor_suspect"]]
-    scored["sensor_suspect"] = test_status["sensor_suspect"]
-    scored["sensor_dead"] = test_status["sensor_dead"]
+    prepared = prepare(train, test, profile_by)
+    scored = prepared.later
     for detector in build_detectors():
-        detector.fit(healthy_train)
+        detector.fit(prepared.healthy_train)
         scored[f"{detector.column}_score"] = detector.score(scored)
-        scored[detector.column] = detector.alarms(scored).where(~scored["sensor_dead"], 0).astype(int)
-    return scored
+        scored[detector.column] = detector.alarms(scored).where(~prepared.no_alarm, 0).astype(int)
+    return restore_readings(scored)

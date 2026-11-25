@@ -63,6 +63,7 @@ If a change is *meant* to move results, update the snapshot with
 | `src/aquawatch/domain.py` | Shared types: `LeakEvent`, `Alarm`, `Incident`, `RunInfo` |
 | `src/aquawatch/settings.py`, `configs/default.toml` | Typed, validated settings and their fingerprint |
 | `src/aquawatch/pipeline.py` | One scoring path for every detector |
+| `src/aquawatch/supply.py` | Supply cuts and refill surges: from `supply_on` or inferred; masked from baseline, training and alarms |
 | `src/aquawatch/sensor_health.py` | Flags suspect readings (flat-lined, zero, no baseline): never used for training; no leak alarms on dead (zero/no-baseline) ones |
 | `src/aquawatch/metrics.py` | Event-level scoring, confidence intervals, random baseline |
 | `src/aquawatch/alerts.py` | Incident table shown in the app |

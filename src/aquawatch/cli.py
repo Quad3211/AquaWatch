@@ -65,8 +65,13 @@ def _simulate(args: argparse.Namespace) -> int:
     from aquawatch import config
     from aquawatch.simulate import SimConfig, run
 
-    out = args.out or config.SIM_DIR
-    cfg = SimConfig(days=args.days, seed=args.seed)
+    if args.scenario == "intermittent":
+        # Zones 04 and 05 on irregular lock-offs (build guide B2).
+        out = args.out or config.SIM_INTERMITTENT_DIR
+        cfg = SimConfig(days=args.days, seed=args.seed if args.seed != 13 else 21, lockoff_zones=(3, 4))
+    else:
+        out = args.out or config.SIM_DIR
+        cfg = SimConfig(days=args.days, seed=args.seed)
     began = time.perf_counter()
     readings, events = run(cfg)
     out.mkdir(parents=True, exist_ok=True)
@@ -118,7 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     ev = sub.add_parser("evaluate", help="Compare every detector on a dataset (event-level).")
-    ev.add_argument("--dataset", choices=["demo", "simulated", "battledim"], default="demo")
+    ev.add_argument("--dataset", choices=["demo", "simulated", "intermittent", "battledim"], default="demo")
     ev.add_argument("--cutoff", type=_iso_date, help="Override the train/test cutoff date (YYYY-MM-DD).")
     ev.add_argument(
         "--profile",
@@ -154,7 +159,13 @@ def build_parser() -> argparse.ArgumentParser:
     si = sub.add_parser("simulate", help="Regenerate data/simulated/ with WNTR (needs Python <= 3.13).")
     si.add_argument("--days", type=int, default=120)
     si.add_argument("--seed", type=int, default=13)
-    si.add_argument("--out", type=Path, help="Output folder (default data/simulated).")
+    si.add_argument("--out", type=Path, help="Output folder (default data/simulated[/intermittent]).")
+    si.add_argument(
+        "--scenario",
+        choices=["standard", "intermittent"],
+        default="standard",
+        help="'intermittent': zones 04 and 05 get irregular supply lock-offs with refill surges.",
+    )
     si.set_defaults(func=_simulate)
 
     sz = sub.add_parser("sizing", help="DMA sizing study (docs/DMA_SIZING.md).")
