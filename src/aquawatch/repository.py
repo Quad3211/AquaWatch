@@ -264,7 +264,8 @@ class IncidentRepo:
         """Create new incidents and extend open ones (same id = same zone, start and detector).
 
         Status and outcome of existing incidents are never overwritten here: those
-        belong to the workflow (step D1). Returns (created, updated).
+        belong to the workflow (step D1). CLOSED incidents are frozen (metrics stay
+        put) so ``field_outcomes`` remains a stable label. Returns (created, updated).
         """
         created = updated = 0
         stamp = now_utc()
@@ -284,13 +285,15 @@ class IncidentRepo:
                     stamp,
                 )
                 if exists:
-                    conn.execute(
+                    # Skip CLOSED rows so field labels do not drift after close.
+                    changed = conn.execute(
                         """UPDATE incidents SET end_ts = ?, hours = ?, extra_flow = ?, est_volume = ?,
                            peak_flow_rise = ?, pressure_change = ?, reason = ?, updated_at = ?
-                           WHERE incident_id = ?""",
-                        (*values, inc.incident_id),
-                    )
-                    updated += 1
+                           WHERE incident_id = ? AND status != ?""",
+                        (*values, inc.incident_id, IncidentStatus.CLOSED.value),
+                    ).rowcount
+                    if changed:
+                        updated += 1
                 else:
                     conn.execute(
                         """INSERT INTO incidents (incident_id, zone, detector, start_ts, end_ts, hours,
@@ -322,6 +325,92 @@ class IncidentRepo:
             query += " WHERE status = ?"
             params.append(status)
         return pd.read_sql_query(query + " ORDER BY est_volume DESC", self.db.conn, params=params)
+
+    def get(self, incident_id: str) -> Incident:
+        """Load one incident; raises DataError if it does not exist."""
+        cursor = self.db.conn.execute("SELECT * FROM incidents WHERE incident_id = ?", (incident_id,))
+        row = cursor.fetchone()
+        if row is None:
+            raise DataError(f"Unknown incident: {incident_id}")
+        data = dict(zip([col[0] for col in cursor.description], row, strict=True))
+        outcome_raw = data["outcome"]
+        return Incident(
+            zone=str(data["zone"]),
+            start=pd.Timestamp(data["start_ts"]),
+            end=pd.Timestamp(data["end_ts"]),
+            hours=int(data["hours"]),
+            detector=str(data["detector"]),
+            extra_flow=float(data["extra_flow"]),
+            est_volume=float(data["est_volume"]),
+            peak_flow_rise=float(data["peak_flow_rise"]),
+            pressure_change=float(data["pressure_change"]),
+            reason=str(data["reason"]),
+            status=IncidentStatus(data["status"]),
+            outcome=Outcome(outcome_raw) if outcome_raw else None,
+        )
+
+    def apply_transition(
+        self,
+        incident_id: str,
+        *,
+        from_status: IncidentStatus,
+        to_status: IncidentStatus,
+        actor: str,
+        note: str = "",
+        outcome: Outcome | None = None,
+    ) -> Incident:
+        """Persist a status change and its audit event in one transaction.
+
+        Closing requires an outcome. Non-close moves leave ``outcome`` untouched
+        (defense in depth; callers should go through ``workflow.transition``).
+        """
+        if to_status is IncidentStatus.CLOSED and outcome is None:
+            raise DataError("Closing an incident requires an outcome")
+        if to_status is not IncidentStatus.CLOSED and outcome is not None:
+            raise DataError("Outcome is only set when closing an incident")
+
+        stamp = now_utc()
+        with self.db.transaction() as conn:
+            if to_status is IncidentStatus.CLOSED:
+                updated = conn.execute(
+                    """UPDATE incidents SET status = ?, outcome = ?, updated_at = ?
+                       WHERE incident_id = ? AND status = ?""",
+                    (
+                        to_status.value,
+                        outcome.value if outcome is not None else None,
+                        stamp,
+                        incident_id,
+                        from_status.value,
+                    ),
+                ).rowcount
+            else:
+                updated = conn.execute(
+                    """UPDATE incidents SET status = ?, updated_at = ?
+                       WHERE incident_id = ? AND status = ?""",
+                    (to_status.value, stamp, incident_id, from_status.value),
+                ).rowcount
+            if updated != 1:
+                raise DataError(
+                    f"Incident {incident_id} changed underfoot (expected status {from_status.value})"
+                )
+            event_note = note or None
+            if to_status is IncidentStatus.CLOSED and outcome is not None:
+                outcome_bit = f"outcome={outcome.value}"
+                event_note = f"{event_note}; {outcome_bit}" if event_note else outcome_bit
+            conn.execute(
+                """INSERT INTO incident_events
+                   (incident_id, at, actor, from_status, to_status, note)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    incident_id,
+                    stamp,
+                    actor,
+                    from_status.value,
+                    to_status.value,
+                    event_note,
+                ),
+            )
+        return self.get(incident_id)
 
     def events(self, incident_id: str) -> pd.DataFrame:
         return pd.read_sql_query(

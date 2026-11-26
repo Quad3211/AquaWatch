@@ -25,10 +25,10 @@ def db(tmp_path: Path):
 def test_migrations_apply_once(tmp_path: Path):
     path = tmp_path / "store.db"
     with Database(path) as first:
-        assert first.schema_version() == 1
+        assert first.schema_version() == 2
     with Database(path) as again:
         assert again.migrate() == []  # nothing left to apply
-        assert again.schema_version() == 1
+        assert again.schema_version() == 2
 
 
 def test_ingesting_the_same_file_twice_changes_nothing(db):
@@ -109,6 +109,6 @@ def test_cli_store_commands(tmp_path: Path, capsys):
     assert main(["score", "--db", store]) == 0
     assert main(["status", "--db", store]) == 0
     out = capsys.readouterr().out
-    assert "schema version 1" in out
+    assert "schema version 2" in out
     assert "nothing new to score" in out
     assert "Readings per zone" in out and "Incidents:" in out

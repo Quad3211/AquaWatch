@@ -252,7 +252,7 @@ NEW -> ACKNOWLEDGED -> FIELD_CHECK -> CLOSED(outcome)
 outcome in {LEAK_CONFIRMED, NO_LEAK_FOUND, DATA_ISSUE, PLANNED_WORK, THEFT_SUSPECTED}
 ```
 - **Do:**
-  - Implement allowed transitions in `incidents/workflow.py`. Each transition writes an `incident_events` row (who, when, note).
+  - Implement allowed transitions in `src/aquawatch/workflow.py` (CLI: `aquawatch incidents …`). Each transition writes an `incident_events` row (who, when, note).
   - Closed outcomes become **real labels** in a `field_outcomes` view, ready for future evaluation on real data.
 - **Done when:** an illegal transition raises an error, and every change is audited.
 

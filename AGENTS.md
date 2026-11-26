@@ -8,6 +8,7 @@ AquaWatch Jamaica is a university group project. It is a research prototype that
 ## Scope: what you may work on
 - Detection and evaluation code: `src/` (data loading, schema, deviation profile, baselines, Isolation Forest, metrics, alerts, simulator)
 - The Streamlit app: `app.py`
+- Service code for build-guide Phases D–E: `services/` (API), `Dockerfile`, `docker-compose.yml`, `.dockerignore`, and new numbered migrations in `src/aquawatch/migrations/`
 - Tests: `tests/`
 - Scripts: `scripts/`
 - Settings: `configs/default.toml` (thresholds, cutoffs) and `src/aquawatch/config.py` (paths), but only with a stated reason, because thresholds are fixed in advance on purpose
@@ -43,9 +44,12 @@ aquawatch evaluate --dataset simulated --protocol walk-forward  # repeated folds
 aquawatch evaluate --dataset intermittent             # supply lock-offs and refill surges
 aquawatch ablation                                    # does pressure / persistence / voting help?
 aquawatch replay --dataset simulated --until "2026-07-31 00:00" && aquawatch score && aquawatch status  # operational store (docs/DATA_PLATFORM.md)
+aquawatch incidents list|show|ack|check|close         # crew workflow NEW→…→CLOSED (docs/DATA_PLATFORM.md)
 aquawatch evaluate --dataset battledim --profile rolling   # needs `aquawatch battledim fetch` + `prepare`
 aquawatch sizing analyse                              # DMA sizing study (docs/DMA_SIZING.md)
-aquawatch train                                       # recreate models/ locally
+aquawatch train                                       # recreate models/ locally (IF + demo scores)
+aquawatch demo prepare                                # scored held-out tables under models/ (gitignored)
+aquawatch demo check                                  # AppTest safety check for the presentation laptop
 python -m streamlit run app.py                        # run the app
 ```
 `scripts/*.py` are thin wrappers around the same commands.
@@ -68,10 +72,13 @@ If a change is *meant* to move results, update the snapshot with
 | `src/aquawatch/pipeline.py` | One scoring path for every detector |
 | `src/aquawatch/repository.py`, `src/aquawatch/migrations/` | SQLite store: all SQL lives here; numbered migrations |
 | `src/aquawatch/ingest.py`, `src/aquawatch/scoring.py` | Repeat-safe ingestion with data-quality records; incremental hourly scoring job |
+| `src/aquawatch/workflow.py` | Incident state machine (D1): acknowledge / field check / close with audited events |
 | `src/aquawatch/supply.py` | Supply cuts and refill surges: from `supply_on` or inferred; masked from baseline, training and alarms |
 | `src/aquawatch/sensor_health.py` | Flags suspect readings (flat-lined, zero, no baseline): never used for training; no leak alarms on dead (zero/no-baseline) ones |
 | `src/aquawatch/metrics.py` | Event-level scoring, confidence intervals, random baseline |
 | `src/aquawatch/alerts.py` | Incident table shown in the app |
+| `src/aquawatch/whatif.py` | Inject a synthetic leak into a held-out copy (live demo) |
+| `src/aquawatch/demo.py`, `demo_check.py` | Precomputed demo scores + AppTest safety check |
 | `src/aquawatch/simulate.py` | WNTR network and leak simulator |
 
 ## Definition of done

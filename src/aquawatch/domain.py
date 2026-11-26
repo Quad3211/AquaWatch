@@ -32,7 +32,7 @@ from aquawatch.config import PROJECT_ROOT
 
 
 class IncidentStatus(StrEnum):
-    """Workflow states (the full state machine arrives in build guide step D1)."""
+    """Workflow states (build guide D1): NEW → ACKNOWLEDGED → FIELD_CHECK → CLOSED."""
 
     NEW = "new"
     ACKNOWLEDGED = "acknowledged"

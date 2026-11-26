@@ -12,7 +12,8 @@ runs via ``aquawatch score``:
 3. Store the alarm hours in ``alarms``.
 4. Rebuild incidents over the last ``incident_lookback_days`` from the stored
    and new alarms, and upsert them: new incidents open as "new"; ongoing ones
-   are extended; their status is never touched (that is the crew workflow).
+   are extended; their status is never touched (that is the crew workflow);
+   CLOSED incidents are left alone so field outcomes stay frozen.
 5. Record the run (window, settings fingerprint, code version).
 
 It is idempotent: with no new readings it does nothing, and re-running a window

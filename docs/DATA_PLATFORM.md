@@ -10,6 +10,7 @@ aquawatch replay --dataset intermittent --until "2026-07-31 00:00"   # fake live
 aquawatch replay --dataset intermittent --hours 24                   # ...and 24 more hours
 aquawatch score                           # score new hours, update incidents (run this hourly)
 aquawatch status                          # freshness per zone, incidents, data-quality issues, runs
+aquawatch incidents list|show|ack|check|close   # crew workflow (build guide D1)
 ```
 Every command takes `--db PATH` to use another store. Settings are in `[database]` and `[scoring]` in `configs/default.toml`.
 
@@ -42,4 +43,14 @@ Linux or macOS cron:
 - The detector is **refitted on every run** from the latest history window. Results therefore differ slightly from scoring the same data in one go: in a 5-day test, 629 against 644 alarm hours. Saving and reusing a fitted model is step E3 (model registry).
 - An incident that started before the training window (56 days) cannot be rebuilt and would reappear under a new id. No realistic leak runs that long unnoticed.
 - SQLite allows one writer at a time, so run one scoring job at a time. See [ADR 0003](adr/0003-sqlite-operational-store.md).
-- The crew workflow (acknowledge, field check, close with an outcome) is step D1. Until then, incidents stay `new`.
+- The crew workflow is step D1 (`aquawatch.workflow`): `NEW → ACKNOWLEDGED → FIELD_CHECK → CLOSED(outcome)`.
+  Scoring never changes status, and it does not rewrite metrics on CLOSED incidents (so `field_outcomes`
+  stays stable). Every transition writes an `incident_events` row (close notes include the outcome).
+  Closed rows with an outcome appear in the `field_outcomes` view (migration `0002_field_outcomes.sql`).
+
+  ```bash
+  aquawatch incidents list --status new
+  aquawatch incidents ack   <incident_id> --actor crew-a --note "seen"
+  aquawatch incidents check <incident_id> --actor crew-a
+  aquawatch incidents close <incident_id> --outcome no_leak_found --actor crew-a
+  ```

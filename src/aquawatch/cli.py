@@ -2,12 +2,14 @@
 
     aquawatch evaluate [--dataset demo|simulated|battledim] [--profile ...] [--cutoff ...]
     aquawatch ablation [--dataset simulated|intermittent]   # which ingredients help?
-    aquawatch train                     # save the demo Isolation Forest to models/
+    aquawatch train                     # save Isolation Forest + precomputed demo scores to models/
+    aquawatch demo prepare|check        # precompute scored tables / AppTest safety check
     aquawatch simulate [--days --seed --out]   # needs WNTR (Python <= 3.13)
     aquawatch sizing simulate|analyse   # DMA sizing study (simulate needs WNTR)
     aquawatch battledim fetch|prepare   # download + convert the BattLeDIM benchmark
     aquawatch config                    # show effective settings + fingerprint
     aquawatch db | ingest | replay | score | status   # operational store and scoring job
+    aquawatch incidents list|show|ack|check|close     # crew workflow (build guide D1)
 
 Heavy imports happen inside each command, so `aquawatch --help` stays fast and
 commands that need optional packages (WNTR) only fail when actually used.
@@ -158,6 +160,58 @@ def _status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _incidents(args: argparse.Namespace) -> int:
+    from aquawatch.domain import Outcome
+    from aquawatch.repository import IncidentRepo
+    from aquawatch.workflow import acknowledge, close, field_check
+
+    with _open_db(args) as db:
+        repo = IncidentRepo(db)
+        action = args.incidents_action
+        if action == "list":
+            frame = repo.all(status=args.status)
+            if frame.empty:
+                print("No incidents" + (f" with status={args.status}" if args.status else "") + ".")
+                return 0
+            cols = ["incident_id", "zone", "start_ts", "hours", "est_volume", "status", "outcome"]
+            print(frame[cols].round({"est_volume": 0}).to_string(index=False))
+            return 0
+
+        incident = repo.get(args.incident_id)
+        if action == "show":
+            print(
+                f"{incident.incident_id}  {incident.zone}  {incident.start} → {incident.end}  "
+                f"({incident.hours}h)  status={incident.status.value}  "
+                f"outcome={incident.outcome.value if incident.outcome else '-'}"
+            )
+            print(f"reason: {incident.reason}")
+            events = repo.events(args.incident_id)
+            if not events.empty:
+                print()
+                print(events[["at", "actor", "from_status", "to_status", "note"]].to_string(index=False))
+            return 0
+
+        actor = args.actor
+        note = args.note or ""
+        if action == "ack":
+            updated = acknowledge(db, args.incident_id, actor=actor, note=note)
+        elif action == "check":
+            updated = field_check(db, args.incident_id, actor=actor, note=note)
+        else:  # close
+            updated = close(
+                db,
+                args.incident_id,
+                outcome=Outcome(args.outcome),
+                actor=actor,
+                note=note,
+            )
+        print(
+            f"{updated.incident_id}: {updated.status.value}"
+            + (f" ({updated.outcome.value})" if updated.outcome else "")
+        )
+    return 0
+
+
 def _ablation(args: argparse.Namespace) -> int:
     from aquawatch.report import ablation
 
@@ -167,6 +221,7 @@ def _ablation(args: argparse.Namespace) -> int:
 
 def _train(args: argparse.Namespace) -> int:
     from aquawatch.data_loader import chronological_split, load_sensor_csv
+    from aquawatch.demo import prepare_all
     from aquawatch.model import fit_detector, save_model_artifacts
 
     train, _test = chronological_split(load_sensor_csv())
@@ -174,7 +229,33 @@ def _train(args: argparse.Namespace) -> int:
     paths = save_model_artifacts(model, profile, train=train)
     for label, path in zip(("model", "profile", "metadata"), paths, strict=True):
         print(f"Saved {label + ':':10} {path}")
+    if not args.skip_demo_scores:
+        print("Precomputing scored held-out tables for every built-in dataset...")
+        for meta in prepare_all():
+            print(
+                f"  {meta.dataset}: {meta.rows:,} rows -> models/demo_scored_{meta.dataset}.csv "
+                f"(prepared {meta.prepared_at})"
+            )
     return 0
+
+
+def _demo(args: argparse.Namespace) -> int:
+    if args.demo_action == "prepare":
+        from aquawatch.demo import BUILTIN, prepare_dataset
+
+        datasets = [args.dataset] if args.dataset else list(BUILTIN)
+        for name in datasets:
+            meta = prepare_dataset(name)
+            print(
+                f"{meta.dataset}: {meta.rows:,} scored rows "
+                f"(sha {meta.data_sha256[:12]}…, fingerprint {meta.settings_fingerprint[:8]}…) "
+                f"-> models/demo_scored_{meta.dataset}.csv"
+            )
+        return 0
+
+    from aquawatch.demo_check import run_demo_check
+
+    return run_demo_check()
 
 
 def _simulate(args: argparse.Namespace) -> int:
@@ -235,6 +316,8 @@ def _config(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from aquawatch.domain import IncidentStatus, Outcome
+
     parser = argparse.ArgumentParser(prog="aquawatch", description="AquaWatch research prototype tools.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -275,8 +358,26 @@ def build_parser() -> argparse.ArgumentParser:
     ab.add_argument("--profile", choices=["hour", "day_type", "hour_of_week", "rolling"])
     ab.set_defaults(func=_ablation)
 
-    tr = sub.add_parser("train", help="Train the demo Isolation Forest and save it to models/.")
+    tr = sub.add_parser(
+        "train",
+        help="Save Isolation Forest artifacts and precomputed demo scores under models/.",
+    )
+    tr.add_argument(
+        "--skip-demo-scores",
+        action="store_true",
+        help="Only write the Isolation Forest skops/profile (skip scored CSVs).",
+    )
     tr.set_defaults(func=_train)
+
+    dem = sub.add_parser("demo", help="Prepare offline demo scores or run the AppTest safety check.")
+    dem_sub = dem.add_subparsers(dest="demo_action", required=True)
+    dem_prep = dem_sub.add_parser(
+        "prepare", help="Score every built-in dataset into models/demo_scored_*.csv."
+    )
+    dem_prep.add_argument("--dataset", choices=["simulated", "intermittent", "demo"])
+    dem_prep.set_defaults(func=_demo)
+    dem_chk = dem_sub.add_parser("check", help="Fresh-clone / presentation-laptop AppTest safety check.")
+    dem_chk.set_defaults(func=_demo)
 
     si = sub.add_parser("simulate", help="Regenerate data/simulated/ with WNTR (needs Python <= 3.13).")
     si.add_argument("--days", type=int, default=120)
@@ -321,6 +422,34 @@ def build_parser() -> argparse.ArgumentParser:
     stp = sub.add_parser("status", help="Data freshness, incidents, data-quality issues and recent runs.")
     stp.add_argument("--db", type=Path, help=db_help)
     stp.set_defaults(func=_status)
+
+    inc = sub.add_parser("incidents", help="List and advance incidents through the crew workflow (D1).")
+    inc_sub = inc.add_subparsers(dest="incidents_action", required=True)
+    inc_list = inc_sub.add_parser("list", help="List incidents (optional --status filter).")
+    inc_list.add_argument("--status", choices=[s.value for s in IncidentStatus])
+    inc_list.add_argument("--db", type=Path, help=db_help)
+    inc_list.set_defaults(func=_incidents)
+
+    for name, help_text in (
+        ("show", "Show one incident and its audit trail."),
+        ("ack", "NEW -> ACKNOWLEDGED."),
+        ("check", "ACKNOWLEDGED -> FIELD_CHECK."),
+        ("close", "FIELD_CHECK -> CLOSED with an outcome."),
+    ):
+        p = inc_sub.add_parser(name, help=help_text)
+        p.add_argument("incident_id")
+        p.add_argument("--db", type=Path, help=db_help)
+        if name != "show":
+            p.add_argument("--actor", default="ops", help="Who is making the change (default: ops).")
+            p.add_argument("--note", default="", help="Optional note stored on the audit event.")
+        if name == "close":
+            p.add_argument(
+                "--outcome",
+                required=True,
+                choices=[o.value for o in Outcome],
+                help="How the field visit ended.",
+            )
+        p.set_defaults(func=_incidents)
 
     cf = sub.add_parser("config", help="Show the effective settings and their fingerprint.")
     cf.set_defaults(func=_config)
