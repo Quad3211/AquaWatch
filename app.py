@@ -8,6 +8,8 @@ Run:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -21,44 +23,29 @@ from aquawatch.data_loader import (
     load_uploaded_csv,
     midpoint_cutoff,
 )
+from aquawatch.demo import BUILTIN, file_sha256, load_precomputed
 from aquawatch.metrics import (
     METHODS,
+    ai_vs_rule_verdict,
     compare_methods,
     detection_by_leak_size,
     event_scores,
     format_comparison,
     true_events,
 )
-from aquawatch.model import add_deviations, load_model_artifacts, predict_isolation_forest
-from aquawatch.pipeline import score_all_methods
+from aquawatch.pipeline import FittedDetectors, fit_detectors, score_all_methods, score_with
 from aquawatch.schema import find_gaps
 from aquawatch.settings import get_settings
+from aquawatch.whatif import PRESSURE_DROP_SCALE, inject_leak
 
 cfg = get_settings()
 
 UPLOAD = "Upload a CSV"
+# Label -> meta (dataset_key maps to aquawatch.demo.BUILTIN for precompute).
 DATASETS = {
-    "Simulated network (WNTR, 120 days, 40 leaks)": {
-        "path": config.SIM_CSV,
-        "cutoff": cfg.dataset("simulated").cutoff,
-        "events": config.SIM_EVENTS_CSV,
-        "flow_unit": "m³/h",
-        "pressure_unit": "m",
-    },
-    "Simulated network with supply lock-offs (zones 04-05)": {
-        "path": config.SIM_INTERMITTENT_CSV,
-        "cutoff": cfg.dataset("intermittent").cutoff,
-        "events": config.SIM_INTERMITTENT_EVENTS_CSV,
-        "flow_unit": "m³/h",
-        "pressure_unit": "m",
-    },
-    "Original demo CSV (14 days, 6 events)": {
-        "path": config.DEMO_CSV,
-        "cutoff": cfg.dataset("demo").cutoff,
-        "events": None,
-        "flow_unit": "units/h",
-        "pressure_unit": "units",
-    },
+    BUILTIN["simulated"]["label"]: {**BUILTIN["simulated"], "dataset_key": "simulated"},
+    BUILTIN["intermittent"]["label"]: {**BUILTIN["intermittent"], "dataset_key": "intermittent"},
+    BUILTIN["demo"]["label"]: {**BUILTIN["demo"], "dataset_key": "demo"},
 }
 DETECTOR_HELP = {
     "Simple flow rule": "Flow more than 25% above expected. Very few false alarms, misses small leaks.",
@@ -73,6 +60,18 @@ DETECTOR_HELP = {
     "Vote (k of 4)": "Alarms when at least 2 of flow + pressure, night flow, CUSUM and Isolation Forest "
     "agree within 24 h. Most consistent across tests, including supply cuts.",
 }
+
+HOW_AI_WORKS = """
+It learns each zone's normal flow and pressure for every hour and weekday or weekend
+from the earlier training days (about 60 days on the simulated network). The
+**Isolation Forest** then scores how unusual each hour's combination of
+flow-up and pressure-down is compared with that history. What it never sees:
+the leak labels — those are used only afterwards to score results. Limits:
+simulated data only; it does not locate the pipe inside a zone; small leaks
+under about 5% of inflow are often missed; and hours with long supply cuts
+or refills are masked so refill surges are not mistaken for bursts.
+See [docs/MODEL_CARD.md](docs/MODEL_CARD.md).
+"""
 
 st.set_page_config(page_title="AquaWatch Jamaica", page_icon="💧", layout="wide")
 st.warning(config.SIMULATED_DATA_BANNER)
@@ -94,10 +93,19 @@ def _load_upload(data: bytes) -> pd.DataFrame:
     return load_uploaded_csv(data)
 
 
-@st.cache_data(show_spinner="Training on the history and scoring every detector...")
-def _score(df: pd.DataFrame, cutoff: str) -> tuple[pd.DataFrame, int]:
-    train, test = chronological_split(df, cutoff)
-    return score_all_methods(train, test), len(train)
+@st.cache_resource(show_spinner="Fitting detectors on the training window (once per dataset)...")
+def _fit_resource(path: str, data_sha: str, cutoff: str, fingerprint: str) -> FittedDetectors:
+    """Fitted detectors keyed by path, file hash, cutoff and settings fingerprint."""
+    del data_sha, fingerprint  # keys only — values enforce cache identity
+    train, test = chronological_split(load_sensor_csv(path), cutoff)
+    return fit_detectors(train, test)
+
+
+@st.cache_data(show_spinner="Scoring the held-out window with fitted detectors...")
+def _score_live(path: str, data_sha: str, cutoff: str, fingerprint: str) -> tuple[pd.DataFrame, int]:
+    fitted = _fit_resource(path, data_sha, cutoff, fingerprint)
+    train, test = chronological_split(load_sensor_csv(path), cutoff)
+    return score_with(fitted, test), len(train)
 
 
 # ---------------------------------------------------------------- sidebar
@@ -115,27 +123,25 @@ with st.sidebar:
         help="All detectors are scored in the Metrics tab; this one drives Overview, Alerts and Chart.",
     )
     st.caption(DETECTOR_HELP.get(detector, "See docs/MODEL_CARD.md for how this detector works."))
-    prefer_saved = False
-    saved_model_ready = config.MODEL_PATH.exists() and config.PROFILE_PATH.exists()
-    if choice != UPLOAD and DATASETS[choice]["path"] == config.DEMO_CSV and detector == "Isolation Forest":
-        prefer_saved = st.checkbox(
-            "Use saved Isolation Forest (models/)",
-            value=saved_model_ready,
-            disabled=not saved_model_ready,
-            help="The demo should not need to retrain live. Run `aquawatch train` first "
-            "(it writes the model and its profile to models/).",
-        )
     st.markdown("---")
     st.caption("Labels are used only to score results, never to train.")
 
 # ---------------------------------------------------------------- load + score
+score_source = "live"
+prepared_at = ""
 try:
     if choice == UPLOAD:
         if uploaded is None:
             st.info("Upload a CSV with the AquaWatch columns to begin (see data/AquaWatch_Data_Notes.md).")
             st.stop()
         df = _load_upload(uploaded.getvalue())
-        settings = {"events": None, "flow_unit": "units/h", "pressure_unit": "units"}
+        settings = {
+            "events": None,
+            "flow_unit": "units/h",
+            "pressure_unit": "units",
+            "dataset_key": None,
+            "path": None,
+        }
         cutoff = str(
             st.sidebar.date_input(
                 "Train on data before",
@@ -144,10 +150,29 @@ try:
                 max_value=df["timestamp"].max(),
             )
         )
+        with st.spinner("Training live on the uploaded CSV..."):
+            train, test = chronological_split(df, cutoff)
+            scored = score_all_methods(train, test)
+            train_rows = len(train)
+        score_source = "live"
     else:
         settings = DATASETS[choice]
-        df = _load_path(str(settings["path"]))
-        cutoff = settings["cutoff"]
+        path = Path(settings["path"])
+        df = _load_path(str(path))
+        cutoff = str(get_settings().dataset(settings["cutoff_key"]).cutoff)
+        dataset_key = settings["dataset_key"]
+        precomputed = load_precomputed(dataset_key)
+        if precomputed is not None:
+            scored, meta = precomputed
+            train_rows = int((df["timestamp"] < cutoff).sum())
+            score_source = "saved"
+            prepared_at = meta.prepared_at
+        else:
+            data_sha = file_sha256(path)
+            fingerprint = cfg.fingerprint()
+            with st.spinner("Training live (run `aquawatch demo prepare` to speed up the demo)..."):
+                scored, train_rows = _score_live(str(path), data_sha, cutoff, fingerprint)
+            score_source = "live"
 
     gaps = find_gaps(df)
     if not gaps.empty:
@@ -156,7 +181,6 @@ try:
             f"{len(gaps)} zone(s); results near gaps are less reliable."
         )
 
-    scored, train_rows = _score(df, cutoff)
     scored = scored.copy()
     suspect, dead = int(scored["sensor_suspect"].sum()), int(scored["sensor_dead"].sum())
     if suspect:
@@ -164,21 +188,10 @@ try:
             f"{suspect:,} readings look like a sensor fault (flat-lined, zero or no usable baseline); "
             f"check those meters. No leak alarms are raised on the {dead:,} dead (zero/no-baseline) readings."
         )
-    if prefer_saved and config.MODEL_PATH.exists() and config.PROFILE_PATH.exists():
-        model, profile = load_model_artifacts()
-        derived = [
-            "expected_flow",
-            "expected_pressure",
-            "flow_rel_dev",
-            "pressure_dev",
-            "day_of_week",
-            "day_type",
-        ]
-        raw = scored.drop(columns=[c for c in derived if c in scored.columns])
-        saved_alarms = predict_isolation_forest(model, add_deviations(raw, profile)).to_numpy()
-        # Same rule as the pipeline: no leak alarms on readings that look like sensor faults.
-        scored["ai_pred"] = pd.Series(saved_alarms, index=scored.index).where(~scored["sensor_suspect"], 0)
-        st.sidebar.success("Using saved Isolation Forest artifacts")
+    if score_source == "saved":
+        st.sidebar.success(f"Using saved results (prepared {prepared_at})")
+    else:
+        st.sidebar.info("Training live (run `aquawatch demo prepare` to speed up the demo)")
 except (ValueError, KeyError, FileNotFoundError, pd.errors.ParserError) as exc:
     st.error(f"Could not run AquaWatch on this data: {exc}")
     st.stop()
@@ -197,9 +210,10 @@ incidents = build_event_alerts(
 stats = event_scores(scored, pred_col)
 test_start, test_end = scored["timestamp"].min(), scored["timestamp"].max()
 test_days = (test_end - test_start).days + 1
+comparison = compare_methods(scored) if has_labels else None
 
-tab_overview, tab_alerts, tab_chart, tab_metrics, tab_insights = st.tabs(
-    ["Overview", "Alerts", "Chart", "Metrics", "Insights: DMA size"]
+tab_overview, tab_try, tab_alerts, tab_chart, tab_metrics, tab_insights = st.tabs(
+    ["Overview", "Try it", "Alerts", "Chart", "Metrics", "Insights: DMA size"]
 )
 
 # ---------------------------------------------------------------- overview
@@ -207,13 +221,14 @@ with tab_overview:
     st.subheader(f"Monitoring window: {test_start:%d %b} to {test_end:%d %b %Y} ({test_days} days)")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Zones monitored", scored["zone"].nunique())
-    c2.metric("Open incidents", len(incidents))
+    c2.metric("Incidents flagged", len(incidents))
     c3.metric(
         f"Est. extra water flagged ({volume_unit})",
         f"{incidents[f'est_volume_lost_{volume_unit}'].sum():,.0f}" if len(incidents) else "0",
     )
     c4.metric("False alarms per zone-week", f"{stats['false_alarms_per_zone_week']:.1f}")
-    if has_labels:
+    if has_labels and comparison is not None:
+        st.info(ai_vs_rule_verdict(comparison).split(". ")[0] + ".")
         st.markdown(
             f"**{detector}** caught **{stats['events_detected']} of {stats['events_total']}** injected "
             f"leaks in this window (median {stats['median_hours_to_detect']:.0f} h after the leak began). "
@@ -261,6 +276,170 @@ with tab_overview:
             },
         )
 
+# ---------------------------------------------------------------- try it (before-and-after)
+with tab_try:
+    st.subheader("Try it: inject a leak")
+    st.caption(
+        "Adds extra flow (and optional pressure drop) to a **copy** of the held-out window only. "
+        "Detectors are not re-trained. An alarm means *flagged for investigation*, not *leak confirmed*."
+    )
+    if choice == UPLOAD or settings.get("path") is None:
+        st.info("Pick a built-in dataset to use the inject demo (upload path stays live-scored only).")
+    else:
+        zones = sorted(scored["zone"].unique())
+        c1, c2, c3 = st.columns(3)
+        inj_zone = c1.selectbox("Zone", zones, key="try_zone")
+        inj_start = c2.date_input(
+            "Start date",
+            value=test_start.date(),
+            min_value=test_start.date(),
+            max_value=test_end.date(),
+            key="try_start_date",
+        )
+        inj_hour = c3.number_input("Start hour (0–23)", min_value=0, max_value=23, value=6, key="try_hour")
+        c4, c5, c6 = st.columns(3)
+        inj_pct = c4.slider("Leak size (% of zone mean inflow)", 3, 30, 10, key="try_pct")
+        inj_hours = c5.slider("Duration (hours)", 6, 72, 24, key="try_hours")
+        inj_pressure = c6.checkbox(
+            "Also drop pressure",
+            value=True,
+            help=f"Pressure is reduced by about {PRESSURE_DROP_SCALE:.0%} × leak fraction "
+            "of the measured reading (simple orifice-style assumption, not a hydraulic calibration).",
+        )
+        run_inject = st.button("Inject and compare", type="primary")
+        if run_inject:
+            path = Path(settings["path"])
+            data_sha = file_sha256(path)
+            fingerprint = cfg.fingerprint()
+            fitted = _fit_resource(str(path), data_sha, cutoff, fingerprint)
+            train, test = chronological_split(_load_path(str(path)), cutoff)
+            start_ts = pd.Timestamp(inj_start) + pd.Timedelta(hours=int(inj_hour))
+            after_test = inject_leak(
+                test,
+                zone=inj_zone,
+                start=start_ts,
+                hours=int(inj_hours),
+                pct=float(inj_pct),
+                pressure_drop=bool(inj_pressure),
+            )
+            before = score_with(fitted, test)
+            after = score_with(fitted, after_test)
+            inject_end = start_ts + pd.Timedelta(hours=inj_hours)
+            before_z = before[
+                (before["zone"] == inj_zone) & before["timestamp"].between(start_ts, inject_end)
+            ]
+            before_alarms = int(before_z[pred_col].sum())
+            after_window = after[
+                (after["zone"] == inj_zone)
+                & after["timestamp"].between(start_ts, start_ts + pd.Timedelta(hours=inj_hours - 1))
+            ]
+            flagged = bool(after_window[pred_col].sum() > 0)
+            first_alarm = after_window.loc[after_window[pred_col] == 1, "timestamp"].min()
+            hours_to = (first_alarm - start_ts) / pd.Timedelta(hours=1) if pd.notna(first_alarm) else None
+            after_incidents = build_event_alerts(
+                after,
+                prediction_col=pred_col,
+                flow_unit=flow_unit,
+                pressure_unit=pressure_unit,
+                max_gap_hours=cfg.app.incident_merge_hours,
+            )
+            match = after_incidents[
+                (after_incidents["zone"] == inj_zone)
+                & (after_incidents["start"] <= start_ts + pd.Timedelta(hours=inj_hours))
+                & (after_incidents["end"] >= start_ts)
+            ]
+            left, right = st.columns(2)
+            left.markdown("**Before**")
+            left.write(
+                f"{detector} flagged **{before_alarms}** hour(s) in this zone during the inject window "
+                "before the change."
+            )
+            right.markdown("**After**")
+            if flagged:
+                right.write(
+                    f"**Flagged for investigation** by {detector}"
+                    + (f" after **{hours_to:.0f} h**." if hours_to is not None else ".")
+                )
+                if len(match):
+                    row = match.iloc[0]
+                    right.write(f"Reason: {row['reason']}")
+                    vol_col = f"est_volume_lost_{volume_unit}"
+                    if vol_col in row:
+                        right.write(f"Estimated extra water: **{row[vol_col]:,.0f} {volume_unit}**.")
+            else:
+                right.write(
+                    f"**Not flagged** by {detector} in the inject window. "
+                    "Small leaks are an honest limit of these detectors."
+                )
+            others = []
+            for name, col in METHODS.items():
+                if name == detector:
+                    continue
+                if after_window[col].sum() > 0:
+                    others.append(name)
+            if others:
+                st.caption("Also flagged by: " + "; ".join(others))
+            else:
+                st.caption("No other detectors flagged this inject in-window.")
+
+            chart_end = start_ts + pd.Timedelta(hours=max(inj_hours, 24) + 24)
+            z = after[
+                (after["zone"] == inj_zone)
+                & after["timestamp"].between(start_ts - pd.Timedelta(days=1), chart_end)
+            ].sort_values("timestamp")
+            fig = make_subplots(
+                rows=2,
+                cols=1,
+                shared_xaxes=True,
+                vertical_spacing=0.06,
+                subplot_titles=(f"Inflow ({flow_unit})", f"Pressure ({pressure_unit})"),
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=z["timestamp"], y=z["flow_index"], name="measured flow", line={"color": "#1f6fb2"}
+                ),
+                row=1,
+                col=1,
+            )
+            alarms = z[z[pred_col] == 1]
+            fig.add_trace(
+                go.Scatter(
+                    x=alarms["timestamp"],
+                    y=alarms["flow_index"],
+                    mode="markers",
+                    name="flagged hour",
+                    marker={"color": "#d1495b", "size": 7},
+                ),
+                row=1,
+                col=1,
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=z["timestamp"],
+                    y=z["pressure_index"],
+                    name="measured pressure",
+                    line={"color": "#2a9d8f"},
+                ),
+                row=2,
+                col=1,
+            )
+            fig.add_vrect(
+                x0=start_ts,
+                x1=start_ts + pd.Timedelta(hours=inj_hours),
+                fillcolor="#d1495b",
+                opacity=0.12,
+                line_width=0,
+                row="all",
+                col=1,
+            )
+            fig.update_layout(
+                height=480,
+                margin={"l": 10, "r": 10, "t": 40, "b": 10},
+                legend={"orientation": "h", "y": -0.08},
+            )
+            st.plotly_chart(fig, width="stretch")
+            st.caption("Shaded band = injected period. Red dots = hours flagged for investigation.")
+
 # ---------------------------------------------------------------- alerts
 with tab_alerts:
     st.subheader(f"Incidents to investigate ({detector})")
@@ -307,14 +486,41 @@ with tab_alerts:
 with tab_chart:
     zones = sorted(scored["zone"].unique())
     busiest = incidents["zone"].value_counts().idxmax() if len(incidents) else zones[0]
+    default_zone_idx = zones.index(busiest)
+
+    incident_options = ["(none — pick zone and dates)"]
+    incident_lookup: dict[str, pd.Series] = {}
+    if len(incidents):
+        for row in incidents.itertuples():
+            label = (
+                f"#{int(row.priority)} {row.zone} "
+                f"{pd.Timestamp(row.start):%d %b %H:%M}–{pd.Timestamp(row.end):%d %b %H:%M}"
+            )
+            incident_options.append(label)
+            incident_lookup[label] = row
+
+    pick = st.selectbox("Incident", incident_options, key="chart_incident")
+    if pick != incident_options[0]:
+        chosen = incident_lookup[pick]
+        zone_default = str(chosen.zone)
+        win_start = (pd.Timestamp(chosen.start) - pd.Timedelta(days=2)).to_pydatetime()
+        win_end = (pd.Timestamp(chosen.end) + pd.Timedelta(days=2)).to_pydatetime()
+        win_start = max(win_start, test_start.to_pydatetime())
+        win_end = min(win_end, test_end.to_pydatetime())
+        default_zone_idx = zones.index(zone_default)
+    else:
+        win_start = test_start.to_pydatetime()
+        win_end = min(test_end, test_start + pd.Timedelta(days=14)).to_pydatetime()
+
     left, right = st.columns([1, 2])
-    zone = left.selectbox("Zone", zones, index=zones.index(busiest))
+    zone = left.selectbox("Zone", zones, index=default_zone_idx, key="chart_zone")
     window = right.slider(
         "Dates",
         min_value=test_start.to_pydatetime(),
         max_value=test_end.to_pydatetime(),
-        value=(test_start.to_pydatetime(), min(test_end, test_start + pd.Timedelta(days=14)).to_pydatetime()),
+        value=(win_start, win_end),
         format="DD MMM",
+        key="chart_dates",
     )
     z = scored[(scored["zone"] == zone) & scored["timestamp"].between(*window)].sort_values("timestamp")
 
@@ -370,6 +576,18 @@ with tab_chart:
         row=2,
         col=1,
     )
+    # Detector incidents (light red) for the selected detector in this zone.
+    zone_incidents = incidents[incidents["zone"] == zone] if len(incidents) else incidents
+    for ev in zone_incidents.itertuples():
+        fig.add_vrect(
+            x0=ev.start,
+            x1=pd.Timestamp(ev.end) + pd.Timedelta(hours=1),
+            fillcolor="#d1495b",
+            opacity=0.10,
+            line_width=0,
+            row="all",
+            col=1,
+        )
     if has_labels:
         leaks = true_events(z)
         for ev in leaks.itertuples():
@@ -388,29 +606,41 @@ with tab_chart:
     st.plotly_chart(fig, width="stretch")
     st.caption(
         "Dotted lines are the zone's usual level for that hour and day type. "
+        "Light red bands are incidents the selected detector flagged. "
         + ("Orange bands are the injected leaks (simulation ground truth). " if has_labels else "")
         + "Red dots are hours the selected detector flagged."
     )
 
 # ---------------------------------------------------------------- metrics
 with tab_metrics:
-    st.subheader("How every detector did on this window (simulated data only)")
-    st.caption(
-        "Scored per leak event. An alarm episode is a run of flagged hours in one zone. Ranges are exact "
-        "95% confidence intervals. The random row raises as many alarms as Isolation Forest, just as "
-        "long, at random times: the floor any detector must beat. Read leaks caught together with false "
-        "alarms: long leaks make recall easy to game."
-    )
-    if has_labels:
-        st.dataframe(format_comparison(compare_methods(scored)), hide_index=True, width="stretch")
-        if settings["events"] is not None and settings["events"].exists():
+    st.subheader("Does the AI beat the simple rule?")
+    if has_labels and comparison is not None:
+        st.write(ai_vs_rule_verdict(comparison))
+        st.subheader("How every detector did on this window (simulated data only)")
+        st.caption(
+            "Scored per leak event. An alarm episode is a run of flagged hours in one zone. Ranges are exact "
+            "95% confidence intervals. The random row raises as many alarms as Isolation Forest, just as "
+            "long, at random times: the floor any detector must beat. Read leaks caught together with false "
+            "alarms: long leaks make recall easy to game. Point-wise precision/recall are shown last and "
+            "must not be quoted alone."
+        )
+        st.dataframe(format_comparison(comparison), hide_index=True, width="stretch")
+        events_path = settings.get("events")
+        if events_path is not None and Path(events_path).exists():
             st.markdown("**Leaks caught, by size** (leak flow as % of the zone's average inflow)")
-            events_table = pd.read_csv(settings["events"])
+            events_table = pd.read_csv(events_path)
             st.dataframe(
                 detection_by_leak_size(scored, METHODS, events_table), hide_index=True, width="stretch"
             )
+        elif has_labels and settings.get("dataset_key") == "demo":
+            st.caption(
+                "This demo CSV has hourly leak labels but no separate events file; "
+                "event counts above come from the labels."
+            )
     else:
         st.info("This data has no leak labels, so detectors cannot be scored. Alerts still work.")
+    with st.expander("How the AI works"):
+        st.markdown(HOW_AI_WORKS)
     st.warning("Simulated test only; not validated on NWC sensor data.")
 
 # ---------------------------------------------------------------- insights
@@ -469,3 +699,7 @@ with tab_insights:
             "Simulated network, not calibrated to NWC. Small samples per cell (4-12 leaks). "
             "Use this to plan DMA sizes for a pilot, then confirm on real data."
         )
+
+# Expose for AppTest timing helpers (not shown in UI).
+st.session_state["_aquawatch_score_source"] = score_source
+st.session_state["_aquawatch_load_note"] = prepared_at or score_source

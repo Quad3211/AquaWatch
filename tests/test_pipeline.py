@@ -55,6 +55,18 @@ def test_training_never_reads_labels(split):
     pd.testing.assert_series_equal(with_labels["ai_pred"], without_labels["ai_pred"])
 
 
+def test_fit_then_score_matches_score_all_methods(split):
+    """fit_detectors + score_with must match the one-shot score_all_methods path."""
+    from aquawatch.pipeline import fit_detectors, score_all_methods, score_with
+
+    train, test = split
+    one_shot = score_all_methods(train, test)
+    fitted = fit_detectors(train, test)
+    two_step = score_with(fitted, test)
+    assert list(two_step.columns) == list(one_shot.columns)
+    pd.testing.assert_frame_equal(two_step, one_shot, check_exact=False, rtol=1e-12)
+
+
 def test_event_level_quality_gates(scored):
     """Regression gates on the 14-day demo CSV: both detectors catch most of its
     3 held-out events.

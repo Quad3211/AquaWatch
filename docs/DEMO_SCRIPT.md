@@ -3,33 +3,34 @@
 **Owner:** Mahatma Williams  
 **Backup presenter:** Nathanael Coote  
 
-Fill this in for issue #8. Keep it under 2 minutes.
+Keep it under 2 minutes. Run `aquawatch demo prepare` once on the presentation laptop before you go on stage, then `aquawatch demo check`.
 
-## Spoken script (Mahatma — replace the TODOs)
+## Spoken script (Mahatma)
 
 1. **Setup (10 sec):**  
    “AquaWatch is a student research prototype using **simulated** zone flow and pressure readings.”
 
 2. **Normal (20 sec):**  
-   TODO — what you click/show for a normal-looking period.
+   Open **Overview**. Point at the monitoring window and **Incidents flagged**. Say the sidebar shows **Using saved results** so nothing trains live.
 
 3. **Unusual pattern (30 sec):**  
-   TODO — inject or open Zone 03 unusual window (flow up, pressure down).
+   Open the **Try it** tab. Leave Zone 01, leak size **10%**, duration **24 h**, pressure drop on. Click **Inject and compare**.
 
 4. **Alert (40 sec):**  
-   TODO — point to alert reason + next step.
+   Point at **After → Flagged for investigation**, the plain-language reason, estimated extra water, and the shaded inject band on the chart. Optionally open **Metrics** and read one line of “Does the AI beat the simple rule?”
 
 5. **Honest limit (20 sec):**  
-   “This flags a pattern for investigation. It does **not** confirm a leak, locate a pipe, or prove real water savings.”
+   “This flags a pattern for investigation. It does **not** confirm a leak, locate a pipe, or prove real water savings. A 1% leak is usually missed — that is an honest limit.”
 
-## Click path (fill after Jason/Romaro finish inject UI)
+## Click path
 
-1. Open app: `python -m streamlit run app.py`
-2. TODO
-3. TODO
-4. TODO
+1. `aquawatch demo prepare` (once) then `python -m streamlit run app.py`
+2. Dataset: **Simulated network (WNTR, 120 days, 40 leaks)** (default)
+3. Tab **Try it** → Inject and compare (defaults are fine)
+4. Tab **Metrics** → skim the AI-vs-rule paragraph; expander **How the AI works** if a judge asks
 
 ## Backup if live app fails
 
 - Pitch deck slides 3–5  
-- Screenshots of Overview / Alerts / Chart / Metrics  
+- Screenshots of Overview / Try it / Alerts / Chart / Metrics  
+- Pre-recorded video (issue R7)  

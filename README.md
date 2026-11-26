@@ -27,15 +27,19 @@ git clone git@github.com:Quad3211/AquaWatch.git
 cd AquaWatch
 pip install -r requirements.txt     # also installs the aquawatch package (editable)
 aquawatch evaluate                  # or: python -m aquawatch.cli evaluate
-aquawatch train
+aquawatch train                     # Isolation Forest + precomputed demo scores under models/
+# or just the scores: aquawatch demo prepare
 python -m streamlit run app.py
+aquawatch demo check                # fresh-clone / presentation-laptop safety check
 ```
 
 Run the install from the repository root: `-e .` in `requirements.txt` installs *this* folder in editable mode, which the package needs (settings in `configs/`, data in `data/` and models in `models/` are found relative to the repository). A non-editable `pip install .` is not supported.
 
 If `aquawatch` or `streamlit` is not recognized (the Python Scripts folder may not be on PATH), use `python -m aquawatch.cli` and `python -m streamlit` instead.
 
-`aquawatch train` writes `models/isolation_forest.skops` plus `model_metadata.json`. Model files are generated, not committed (pickle/joblib files can run code when loaded). If they are missing, the app trains in-session instead.
+`aquawatch train` writes `models/isolation_forest.skops`, `model_metadata.json`, and `models/demo_scored_*.csv` (+ JSON sidecars). Model files are generated, not committed (pickle/joblib files can run code when loaded). When the sidecar matches the data and settings, the app loads saved scores; otherwise it trains live and says so in the sidebar.
+
+On a fresh clone and on the presentation laptop, run `aquawatch demo check` (or `python scripts/demo_check.py`) before you go on stage.
 
 Optional checks (development tools: `pip install -r requirements-dev.txt`, or `uv sync`):
 
@@ -43,6 +47,18 @@ Optional checks (development tools: `pip install -r requirements-dev.txt`, or `u
 python -m pytest -v
 ```
 
+## Results (held-out, simulated)
+
+From `aquawatch evaluate --dataset simulated` (chronological split, 21 held-out leaks, event-level with 95% CIs and a same-budget random baseline):
+
+| Method | Leaks caught (recall) | Real ÷ judged alarms (precision) | False alarms / zone-week |
+|---|---|---|---|
+| Flow + pressure rule | 19/21 | 137/154 | 0.4 |
+| Isolation Forest | 18/21 | 128/167 | 0.9 |
+| Vote (k of 4) | 20/21 | 22/44 | 0.5 |
+| Random (same budget as AI) | 18/21 | 35/161 | 2.9 |
+
+**Verdict on this simulated data:** the Isolation Forest did **not** beat the simple Flow + pressure rule (similar leaks caught, more false alarms). Long leaks make “caught” easy; precision is where the methods differ. The vote, which combines the AI with three rules, caught 20/21 with about 0.5 false alarms per zone-week. Re-run `aquawatch evaluate --dataset simulated` after any detection change and update this table if the numbers move.
 ## Development (uv, lint, CI)
 
 `pyproject.toml` + `uv.lock` pin exact, reproducible versions. With [uv](https://docs.astral.sh/uv/) installed:
@@ -66,9 +82,10 @@ If you change dependencies, edit both `pyproject.toml` and `requirements.txt`, t
 Tabs:
 
 - **Overview:** headline numbers and which zones to check first.
+- **Try it:** inject a synthetic leak into a copy of the held-out window and compare before/after (no retrain).
 - **Alerts:** incidents ranked by estimated extra water, each with a plain-language reason. Alarms less than 12 h apart in a zone are merged into one incident.
-- **Chart:** measured vs expected flow and pressure, with injected leaks shaded and alarms marked.
-- **Metrics:** every detector scored on the same window.
+- **Chart:** measured vs expected flow and pressure, with detector incidents and injected leaks shaded; jump to an incident.
+- **Metrics:** AI vs simple rule in plain words, every detector scored on the same window, and “How the AI works”.
 
 ## Simulated dataset (WNTR)
 
@@ -98,7 +115,7 @@ To let the Cursor CLI agent work on the repo with the project's limits, put `CUR
 
 ## Running it as a service
 
-`aquawatch ingest` / `replay` load data into a local SQLite store, `aquawatch score` (run hourly) raises and extends incidents, and `aquawatch status` shows data freshness and open incidents. See [docs/DATA_PLATFORM.md](docs/DATA_PLATFORM.md).
+`aquawatch ingest` / `replay` load data into a local SQLite store, `aquawatch score` (run hourly) raises and extends incidents, `aquawatch status` shows data freshness and open incidents, and `aquawatch incidents` advances the crew workflow (`ack` / `check` / `close`). See [docs/DATA_PLATFORM.md](docs/DATA_PLATFORM.md).
 
 ## Model card
 

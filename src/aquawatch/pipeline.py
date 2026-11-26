@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from aquawatch.detectors import METHODS, build_detectors  # noqa: F401  (METHODS re-exported)
+from aquawatch.detectors import METHODS, Detector, build_detectors  # noqa: F401  (METHODS re-exported)
 from aquawatch.model import (
     add_deviations,
     add_persistence_features,
@@ -57,8 +57,28 @@ class Prepared:
     no_alarm: pd.Series  # aligned to ``later``: dead sensor, supply off or refilling
 
 
+@dataclass
+class FittedDetectors:
+    """Detectors fitted on the training window, ready to score any later window.
+
+    ``prepare()`` still sees the later window for supply inference across the
+    train/later boundary and for sensor-health status on later rows. Fitted
+    parameters (profiles inside each detector, Isolation Forest trees, robust
+    scales) come **only** from ``healthy_train`` and never from leak labels.
+    """
+
+    detectors: list[Detector]
+    train: pd.DataFrame
+    profile_by: str | None
+
+
 def prepare(train: pd.DataFrame, later: pd.DataFrame, profile_by: str | None = None) -> Prepared:
-    """Supply status, masking, deviation features and sensor health, shared by every evaluation."""
+    """Supply status, masking, deviation features and sensor health, shared by every evaluation.
+
+    Note: ``supply_status`` runs on ``train`` concatenated with ``later``, so cut
+    inference near the split can use a few hours of later context. Expected-flow
+    profiles and detector ``fit`` use training rows only (see ``fit_detectors``).
+    """
     supply = supply_status(pd.concat([train, later], ignore_index=True))
     split = len(train)
 
@@ -97,9 +117,39 @@ def restore_readings(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def fit_detectors(
+    train: pd.DataFrame, test_for_prepare: pd.DataFrame, profile_by: str | None = None
+) -> FittedDetectors:
+    """Fit every registered detector on the training window (label-free).
+
+    ``test_for_prepare`` is passed to ``prepare`` only so supply/sensor context
+    across the split matches a full score run. Detectors ``fit`` on
+    ``healthy_train`` only; leak labels are never used.
+    """
+    prepared = prepare(train, test_for_prepare, profile_by)
+    detectors: list[Detector] = []
+    for detector in build_detectors():
+        detector.fit(prepared.healthy_train)
+        detectors.append(detector)
+    return FittedDetectors(detectors=detectors, train=train, profile_by=profile_by)
+
+
+def score_with(fitted: FittedDetectors, test: pd.DataFrame) -> pd.DataFrame:
+    """Score a later window with already-fitted detectors (no re-training)."""
+    prepared = prepare(fitted.train, test, fitted.profile_by)
+    scored = prepared.later
+    for detector in fitted.detectors:
+        scored[f"{detector.column}_score"] = detector.score(scored)
+        scored[detector.column] = detector.alarms(scored).where(~prepared.no_alarm, 0).astype(int)
+    return restore_readings(scored)
+
+
 def score_all_methods(train: pd.DataFrame, test: pd.DataFrame, profile_by: str | None = None) -> pd.DataFrame:
     """Fit every registered detector on the training window (no labels) and add its
     alarms (``<column>``) and scores (``<column>_score``) to the test rows.
+
+    Thin wrapper around ``fit_detectors`` + ``score_with`` so existing callers and
+    golden results stay unchanged.
 
     - Sensor health (``aquawatch.sensor_health``): suspect readings are left out
       of training, and dead readings (zero flow or no baseline) never alarm.
@@ -109,10 +159,4 @@ def score_all_methods(train: pd.DataFrame, test: pd.DataFrame, profile_by: str |
       refill hours after it are left out of the baseline and training and never
       alarm, so a refill surge is not mistaken for a burst.
     """
-    prepared = prepare(train, test, profile_by)
-    scored = prepared.later
-    for detector in build_detectors():
-        detector.fit(prepared.healthy_train)
-        scored[f"{detector.column}_score"] = detector.score(scored)
-        scored[detector.column] = detector.alarms(scored).where(~prepared.no_alarm, 0).astype(int)
-    return restore_readings(scored)
+    return score_with(fit_detectors(train, test, profile_by), test)

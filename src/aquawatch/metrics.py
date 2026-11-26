@@ -327,17 +327,21 @@ def compare_methods(
 
 
 def format_comparison(table: pd.DataFrame) -> pd.DataFrame:
-    """Human-readable version of ``compare_methods`` output (k/n with 95% CIs)."""
+    """Human-readable version of ``compare_methods`` output (k/n with 95% CIs).
+
+    Column titles use the guide's words (recall / precision) together with the
+    event-level definitions AquaWatch actually reports.
+    """
 
     def pct(x: float) -> str:
         return "n/a" if pd.isna(x) else f"{x:.0%}"
 
     out = pd.DataFrame({"method": table["method"]})
-    out["leak events caught (95% CI)"] = [
+    out["recall: leaks caught (95% CI)"] = [
         f"{r.events_detected}/{r.events_total} ({pct(r.event_recall_ci_low)}-{pct(r.event_recall_ci_high)})"
         for r in table.itertuples()
     ]
-    out["real alarms / all alarms (95% CI)"] = [
+    out["precision: real alarms ÷ all alarms (95% CI)"] = [
         f"{r.alarm_episodes - r.false_episodes - r.repeat_episodes}/"
         f"{r.alarm_episodes - r.repeat_episodes} "
         f"({pct(r.episode_precision_ci_low)}-{pct(r.episode_precision_ci_high)})"
@@ -352,9 +356,90 @@ def format_comparison(table: pd.DataFrame) -> pd.DataFrame:
     out["median hours to detect"] = table["median_hours_to_detect"].map(
         lambda x: "n/a" if pd.isna(x) else f"{x:.0f}"
     )
+    # Point-wise rates are secondary (AGENTS.md: never quote them alone).
     out["point-wise precision"] = table["pointwise_precision"].map(pct)
     out["point-wise recall"] = table["pointwise_recall"].map(pct)
     return out
+
+
+def ai_vs_rule_verdict(table: pd.DataFrame) -> str:
+    """Plain-English comparison of Isolation Forest vs Flow + pressure rule vs random.
+
+    Built from the numbers in ``compare_methods`` output — never hard-coded.
+    """
+    by = table.set_index("method")
+    need = ("Isolation Forest", "Flow + pressure rule", RANDOM_NAME)
+    missing = [name for name in need if name not in by.index]
+    if missing:
+        return "Not enough methods in this window to compare the AI with the simple rule."
+
+    ai = by.loc["Isolation Forest"]
+    rule = by.loc["Flow + pressure rule"]
+    rnd = by.loc[RANDOM_NAME]
+    vote = by.loc["Vote (k of 4)"] if "Vote (k of 4)" in by.index else None
+
+    def _caught(row: pd.Series) -> str:
+        return f"{int(row['events_detected'])} of {int(row['events_total'])}"
+
+    def _fa(row: pd.Series) -> str:
+        val = row["false_alarms_per_zone_week"]
+        return "n/a" if pd.isna(val) else f"{val:.1f}"
+
+    def _prec(row: pd.Series) -> str:
+        judged = int(row["alarm_episodes"] - row["repeat_episodes"])
+        real = judged - int(row["false_episodes"])
+        return f"{real}/{judged}" if judged else "n/a"
+
+    parts = [
+        f"On this held-out window the Isolation Forest (AI) caught {_caught(ai)} leaks "
+        f"(precision {_prec(ai)}, {_fa(ai)} false alarms per zone-week"
+        + (
+            f", median {ai['median_hours_to_detect']:.0f} h to first alarm"
+            if pd.notna(ai["median_hours_to_detect"])
+            else ""
+        )
+        + "). "
+        f"The Flow + pressure rule caught {_caught(rule)} "
+        f"(precision {_prec(rule)}, {_fa(rule)} false alarms per zone-week). "
+        f"Random alarms with the same budget as the Isolation Forest caught {_caught(rnd)} "
+        f"but only {_prec(rnd)} of those alarms were real."
+    ]
+
+    ai_caught, rule_caught = int(ai["events_detected"]), int(rule["events_detected"])
+    ai_fa, rule_fa = ai["false_alarms_per_zone_week"], rule["false_alarms_per_zone_week"]
+    ai_lo, ai_hi = ai["event_recall_ci_low"], ai["event_recall_ci_high"]
+    rule_lo, rule_hi = rule["event_recall_ci_low"], rule["event_recall_ci_high"]
+    cis_overlap = (
+        pd.notna(ai_lo)
+        and pd.notna(rule_hi)
+        and pd.notna(rule_lo)
+        and pd.notna(ai_hi)
+        and not (ai_hi < rule_lo or rule_hi < ai_lo)
+    )
+
+    if cis_overlap and abs(ai_caught - rule_caught) <= 1:
+        parts.append(
+            " The 95% confidence intervals on leaks caught overlap — with this many leaks "
+            "there is no clear winner on recall alone."
+        )
+    elif ai_caught > rule_caught and (pd.isna(ai_fa) or pd.isna(rule_fa) or ai_fa <= rule_fa + 0.05):
+        parts.append(" Here the AI beat the simple rule on leaks caught without a worse false-alarm rate.")
+    elif rule_caught > ai_caught or (
+        rule_caught == ai_caught and pd.notna(rule_fa) and pd.notna(ai_fa) and rule_fa < ai_fa
+    ):
+        parts.append(
+            ' The AI did not beat the simple rule here. Long leaks make "caught" easy; '
+            "precision and false alarms per zone-week are where the methods differ."
+        )
+    else:
+        parts.append(" Recall is close; compare false alarms per zone-week before picking a favourite.")
+
+    if vote is not None:
+        parts.append(
+            f" The vote (AI plus three rules) caught {_caught(vote)} with {_fa(vote)} "
+            "false alarms per zone-week."
+        )
+    return "".join(parts)
 
 
 def detection_by_leak_size(
