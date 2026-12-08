@@ -31,7 +31,7 @@ from aquawatch.config import PROJECT_ROOT
 
 DEFAULT_CONFIG = PROJECT_ROOT / "configs" / "default.toml"
 ENV_PREFIX = "AQUAWATCH__"
-PROFILE_CHOICES = ("hour", "day_type", "hour_of_week", "rolling")
+PROFILE_CHOICES = ("hour", "day_type", "hour_of_week", "rolling", "forecast")
 
 
 class SettingsError(ValueError):
@@ -81,6 +81,8 @@ class RuleSettings:
 class NightFlowSettings:
     hours: tuple[int, ...] = (2, 3, 4)
     lookback_nights: int = 14
+    baseline_lag_nights: int = 7
+    min_baseline_nights: int = 5
     k_mad: float = 3.0
     min_rise: float = 0.05
 
@@ -91,6 +93,8 @@ class NightFlowSettings:
             "night_flow.hours must be hours of the day (0-23)",
         )
         _check(self.lookback_nights >= 3, "night_flow.lookback_nights must be at least 3")
+        _check(self.baseline_lag_nights >= 0, "night_flow.baseline_lag_nights must be >= 0")
+        _check(self.min_baseline_nights >= 3, "night_flow.min_baseline_nights must be at least 3")
         _check(self.k_mad >= 0 and self.min_rise >= 0, "night_flow thresholds must be non-negative")
 
 
@@ -98,6 +102,7 @@ class NightFlowSettings:
 class CusumSettings:
     k: float = 0.5
     h: float = 8.0
+    hold_on_supply_mask: bool = True
 
     def __post_init__(self) -> None:
         _check(self.k >= 0 and self.h > 0, "cusum.k must be >= 0 and cusum.h > 0")
@@ -114,6 +119,18 @@ class SensorHealthSettings:
 @dataclass(frozen=True)
 class DatabaseSettings:
     path: str = "data/aquawatch.db"
+
+
+@dataclass(frozen=True)
+class ApiSettings:
+    """The read-only REST API (``aquawatch serve``). Does not change any results."""
+
+    stale_after_hours: int = 3  # /health calls a zone stale this many hours behind the newest zone
+    max_readings: int = 20_000  # most rows one /zones/{zone}/readings call returns
+
+    def __post_init__(self) -> None:
+        _check(self.stale_after_hours >= 1, "api.stale_after_hours must be at least 1")
+        _check(self.max_readings >= 24, "api.max_readings must be at least 24")
 
 
 @dataclass(frozen=True)
@@ -213,14 +230,15 @@ class Settings:
     scoring: ScoringSettings = field(default_factory=ScoringSettings)
     datasets: dict[str, DatasetSettings] = field(default_factory=dict)
     app: AppSettings = field(default_factory=AppSettings)
+    api: ApiSettings = field(default_factory=ApiSettings)
 
     def dataset(self, name: str) -> DatasetSettings:
         _check(name in self.datasets, f"No [datasets.{name}] section in the settings")
         return self.datasets[name]
 
     def fingerprint(self) -> str:
-        """Short hash of every setting that can change results (the app section is excluded)."""
-        payload = {k: v for k, v in asdict(self).items() if k not in ("app", "database")}
+        """Short hash of every setting that can change results (app, database and api are excluded)."""
+        payload = {k: v for k, v in asdict(self).items() if k not in ("app", "database", "api")}
         canonical = json.dumps(payload, sort_keys=True, default=str)
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
@@ -238,6 +256,7 @@ SECTIONS = {
     "database": DatabaseSettings,
     "scoring": ScoringSettings,
     "app": AppSettings,
+    "api": ApiSettings,
 }
 
 

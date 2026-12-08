@@ -12,14 +12,38 @@ There are 3 flow sensors, 33 pressure sensors and 82 household meters. Every lea
 
 It is still simulated data. No public dataset with real, labelled leaks at network scale was found (see `reports/AquaWatch industry readiness.md`). BattLeDIM is the closest widely used substitute.
 
+### Related work (ASCE special collection)
+The competition and follow-on papers are collected in the ASCE Journal of Water Resources Planning and Management special collection [*Battle of the Leakage Detection and Isolation Methods (BattLeDIM)*](https://ascelibrary.org/jwrmd5/leakage_detection_isolation_methods). Those papers describe many localisation and model-based methods used by participating teams.
+
+| AquaWatch does | AquaWatch does **not** |
+|---|---|
+| Run **its own** detectors (rules, night flow, CUSUM, Isolation Forest, …) on converted L-Town inflow + median pressure | Reimplement the ASCE competitor algorithms from that special collection |
+| Score zone-/network-aggregate alarms with AquaWatch event metrics | Claim the official BattLeDIM economic leaderboard or pipe localisation within 300 m |
+| Use LDIM-compatible wrappers of those same detectors (`aquawatch ldim`) | Use household meters or a calibrated full hydraulic localisation model |
+
+For another KIOS benchmark (LeakDB Hanoi demo), see [LEAKDB.md](LEAKDB.md). For an unlabelled real DMA pack, see [HALIFAX.md](HALIFAX.md).
+
 ## How to run it
 ```bash
-python scripts/fetch_battledim.py     # about 70 MB from Zenodo, MD5-verified, resumes on drop-outs
-python scripts/prepare_battledim.py   # convert to AquaWatch format
-python scripts/AquaWatch_Evaluate.py --dataset battledim --profile rolling
-python scripts/AquaWatch_Evaluate.py --dataset battledim --profile rolling --detect-within 24
+aquawatch battledim fetch              # about 70 MB from Zenodo, MD5-verified, resumes on drop-outs
+aquawatch battledim prepare            # convert to AquaWatch format
+aquawatch evaluate --dataset battledim --profile rolling
+aquawatch evaluate --dataset battledim --profile rolling --detect-within 24
+aquawatch ldim --dataset battledim
 ```
 Everything goes in `data/external/battledim/`, which is gitignored. The raw files are not committed.
+
+## Optional: LDIMBenchmark-compatible wrappers
+AquaWatch exposes selected detectors (flow rule, flow+pressure, night flow, CUSUM, Isolation Forest) as thin `LDIMMethodBase`-compatible wrappers in `src/aquawatch/ldim_adapter.py` (`prepare` / `detect_offline`, leakage-result shaped dicts).
+
+PyPI [`ldimbenchmark`](https://pypi.org/project/ldimbenchmark/) (through 0.2.67) requires `pandas<2` and `wntr` 0.5.x, which conflict with AquaWatch's `pandas>=2` and the simulate group's WNTR 1.5 pin, so it is **not** declared as a project dependency. The adapter uses a local stand-in with the same method names; if a future release relaxes those pins, the adapter will prefer the upstream base class when importable.
+
+```bash
+aquawatch battledim fetch && aquawatch battledim prepare
+aquawatch ldim --dataset battledim
+```
+
+`aquawatch ldim` does **not** download in CI. If BattLeDIM files are missing it exits with a clear message (heavy tests use `@pytest.mark.skipif`). Zone-inflow results here are **not** comparable to the official BattLeDIM leaderboard.
 
 ## How it maps onto AquaWatch (`src/aquawatch/battledim.py`)
 - **One zone, "L-Town".** Water enters only from reservoirs R1 and R2, through pipes p227 and p235, so their summed flow is the whole network's inflow and every leak appears in it. PUMP_1 only moves water inside the network into tank T1, so it is not added.
@@ -71,4 +95,4 @@ Over many folds the conclusion stands: **with one inflow meter for the whole tow
 - The rolling profile is also the right default for long deployments: it adapts to seasons and to leaks that are known and accepted.
 
 ## Limits of this adaptation
-AquaWatch uses only total inflow and median pressure. It does not try to localise leaks and does not use the household meters, so these results are **not** comparable to the official BattLeDIM leaderboard, which scores economic benefit and location within 300 m.
+AquaWatch uses only total inflow (reservoir pipes p227 + p235) and median pressure across the 33 sensors. It does not try to localise leaks and does not use the household meters, so these results are **not** comparable to the official BattLeDIM leaderboard, which scores economic benefit and location within 300 m. Do not present AquaWatch numbers as if they were an ASCE special-collection entry.

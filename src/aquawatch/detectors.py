@@ -28,7 +28,13 @@ import pandas as pd
 from sklearn.ensemble import IsolationForest
 
 from aquawatch.baseline import _robust_z, cusum_statistic, night_flow_scores, robust_scales
-from aquawatch.model import FEATURE_COLS, PERSISTENCE_COLS, select_typical_rows, train_isolation_forest
+from aquawatch.model import (
+    FEATURE_COLS,
+    NEIGHBOUR_COLS,
+    PERSISTENCE_COLS,
+    select_typical_rows,
+    train_isolation_forest,
+)
 from aquawatch.settings import get_settings
 
 LABEL_COLUMNS = ("simulated_leak_label", "simulated_event_id")
@@ -219,6 +225,15 @@ class IsolationForestFlowOnly(IsolationForestDetector):
 
 
 @dataclass
+class IsolationForestNeighbours(IsolationForestDetector):
+    """Isolation Forest that also sees mean flow deviation of other zones (same hour)."""
+
+    name: ClassVar[str] = "Isolation Forest + neighbours"
+    column: ClassVar[str] = "ai_neighbour_pred"
+    features: ClassVar[tuple[str, ...]] = (*FEATURE_COLS, *NEIGHBOUR_COLS)
+
+
+@dataclass
 class Vote(_ThresholdDetector):
     """Alarm when at least ``[voting] k`` of the core detectors agree.
 
@@ -268,6 +283,7 @@ REGISTRY: tuple[type[_ThresholdDetector], ...] = (
     Cusum,
     IsolationForestDetector,
     IsolationForestPersistence,
+    IsolationForestNeighbours,
     Vote,
 )
 

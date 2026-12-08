@@ -53,7 +53,11 @@ def test_train_saves_model_metadata(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(config, "MODEL_PATH", tmp_path / "m.skops")
     monkeypatch.setattr(config, "PROFILE_PATH", tmp_path / "p.csv")
     monkeypatch.setattr(config, "MODEL_METADATA_PATH", tmp_path / "meta.json")
+    # `train` also writes the demo scores; keep them out of the real models/ folder,
+    # or a test run overwrites the presentation laptop's files while the app reads them.
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path)
     assert main(["train"]) == 0
+    assert (tmp_path / "demo_scored_simulated.csv").exists()
     meta = json.loads((tmp_path / "meta.json").read_text())
     assert meta["settings_fingerprint"] and meta["sklearn_version"]
     assert "Saved model" in capsys.readouterr().out

@@ -29,7 +29,9 @@ BUILTIN: dict[str, dict[str, Any]] = {
         "events": config.SIM_EVENTS_CSV,
         "flow_unit": "m³/h",
         "pressure_unit": "m",
+        # Long label for captions / logs; sidebar_label is the Streamlit radio option.
         "label": "Simulated network (WNTR, 120 days, 40 leaks)",
+        "sidebar_label": "Simulated network",
     },
     "intermittent": {
         "path": config.SIM_INTERMITTENT_CSV,
@@ -38,6 +40,7 @@ BUILTIN: dict[str, dict[str, Any]] = {
         "flow_unit": "m³/h",
         "pressure_unit": "m",
         "label": "Simulated network with supply lock-offs (zones 04-05)",
+        "sidebar_label": "Supply lock-offs",
     },
     "demo": {
         "path": config.DEMO_CSV,
@@ -46,6 +49,7 @@ BUILTIN: dict[str, dict[str, Any]] = {
         "flow_unit": "units/h",
         "pressure_unit": "units",
         "label": "Original demo CSV (14 days)",
+        "sidebar_label": "Original demo",
     },
 }
 
@@ -59,6 +63,7 @@ class PrecomputedMeta:
     code_version: str
     prepared_at: str
     rows: int
+    source_sha256: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -69,6 +74,7 @@ class PrecomputedMeta:
             "code_version": self.code_version,
             "prepared_at": self.prepared_at,
             "rows": self.rows,
+            "source_sha256": self.source_sha256,
         }
 
     @staticmethod
@@ -81,6 +87,7 @@ class PrecomputedMeta:
             code_version=str(data["code_version"]),
             prepared_at=str(data["prepared_at"]),
             rows=int(data["rows"]),
+            source_sha256=str(data.get("source_sha256", "")),
         )
 
 
@@ -89,6 +96,43 @@ def file_sha256(path: Path) -> str:
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
+    return digest.hexdigest()
+
+
+# Package modules that cannot change a scored table (CLI, store, workflow, checks).
+# Every other module, including any new one, counts, so a change to detection
+# code always invalidates the saved scores. Works without git (e.g. a zip download).
+_NOT_SCORING = frozenset(
+    {
+        "__init__.py",
+        "alerts.py",  # wording of incidents only; never changes the saved scores
+        "assistant.py",  # the chat assistant; never changes the saved scores
+        "api.py",  # the REST API serves the store; it never scores
+        "api_client.py",  # the dashboard's API client; it never scores
+        "locations.py",  # map positions only; never changes the saved scores
+        "battledim_fetch.py",
+        "cli.py",
+        "demo.py",
+        "demo_check.py",
+        "ingest.py",
+        "report.py",
+        "repository.py",
+        "scoring.py",
+        "workflow.py",
+    }
+)
+
+
+def source_fingerprint() -> str:
+    """SHA-256 over the package source that produces the scored tables."""
+    package = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for module in sorted(package.glob("*.py")):
+        if module.name in _NOT_SCORING:
+            continue
+        digest.update(module.name.encode())
+        # Normalise line endings so a Windows checkout and a Unix one agree.
+        digest.update(module.read_bytes().replace(b"\r\n", b"\n"))
     return digest.hexdigest()
 
 
@@ -118,23 +162,30 @@ def expected_meta(dataset: str) -> PrecomputedMeta | None:
         code_version=code_version(),
         prepared_at="",  # filled on write
         rows=0,
+        source_sha256=source_fingerprint(),
     )
+
+
+def precomputed_status(dataset: str) -> str:
+    """ "ok", or why the saved scores cannot be used (shown in the app sidebar)."""
+    meta_path, csv_path = scored_meta_path(dataset), scored_csv_path(dataset)
+    if not meta_path.exists() or not csv_path.exists():
+        return "no saved scores yet"
+    want = expected_meta(dataset)
+    if want is None:
+        return "data file missing"
+    stored = PrecomputedMeta.from_dict(json.loads(meta_path.read_text(encoding="utf-8")))
+    if stored.data_sha256 != want.data_sha256:
+        return "the data file changed"
+    if stored.cutoff != want.cutoff or stored.settings_fingerprint != want.settings_fingerprint:
+        return "the settings changed"
+    if stored.source_sha256 != want.source_sha256:
+        return "the detection code changed"
+    return "ok"
 
 
 def sidecar_matches(dataset: str) -> bool:
-    meta_path = scored_meta_path(dataset)
-    csv_path = scored_csv_path(dataset)
-    if not meta_path.exists() or not csv_path.exists():
-        return False
-    stored = PrecomputedMeta.from_dict(json.loads(meta_path.read_text(encoding="utf-8")))
-    want = expected_meta(dataset)
-    if want is None:
-        return False
-    return (
-        stored.data_sha256 == want.data_sha256
-        and stored.cutoff == want.cutoff
-        and stored.settings_fingerprint == want.settings_fingerprint
-    )
+    return precomputed_status(dataset) == "ok"
 
 
 def load_precomputed(dataset: str) -> tuple[pd.DataFrame, PrecomputedMeta] | None:
@@ -156,6 +207,7 @@ def save_precomputed(dataset: str, scored: pd.DataFrame, *, cutoff: str, data_pa
         code_version=code_version(),
         prepared_at=datetime.now(UTC).isoformat(timespec="seconds"),
         rows=len(scored),
+        source_sha256=source_fingerprint(),
     )
     scored.to_csv(scored_csv_path(dataset), index=False)
     scored_meta_path(dataset).write_text(json.dumps(meta.as_dict(), indent=2) + "\n", encoding="utf-8")
@@ -186,10 +238,12 @@ __all__ = [
     "expected_meta",
     "file_sha256",
     "load_precomputed",
+    "precomputed_status",
     "prepare_all",
     "prepare_dataset",
     "save_precomputed",
     "scored_csv_path",
     "scored_meta_path",
     "sidecar_matches",
+    "source_fingerprint",
 ]

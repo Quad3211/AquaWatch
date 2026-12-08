@@ -6,6 +6,8 @@ labels may be set so the result can be scored; detectors never train on them.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pandas as pd
 
 # Pressure drop as a share of the hour's measured pressure, scaled by leak size.
@@ -67,4 +69,54 @@ def inject_leak(
     return out
 
 
-__all__ = ["INJECTED_EVENT_ID", "PRESSURE_DROP_SCALE", "inject_leak"]
+@dataclass(frozen=True)
+class InjectResult:
+    """What one detector did in the injected window, before vs after the change.
+
+    Only alarm hours that are **new** after the injection count as the detector
+    reacting to it, so an alarm that was already there (a simulated leak or a
+    false alarm) is never credited to the injected leak.
+    """
+
+    before_alarm_hours: int
+    after_alarm_hours: int
+    new_alarm_hours: int
+    first_new_alarm: pd.Timestamp | None
+    hours_to_first_new: float | None
+
+    @property
+    def flagged(self) -> bool:
+        return self.new_alarm_hours > 0
+
+
+def compare_inject(
+    before: pd.DataFrame,
+    after: pd.DataFrame,
+    *,
+    zone: str,
+    start: pd.Timestamp | str,
+    hours: int,
+    column: str,
+) -> InjectResult:
+    """Compare one detector's alarms in ``[start, start + hours - 1]`` for ``zone``."""
+    start_ts = pd.Timestamp(start)
+    end_ts = start_ts + pd.Timedelta(hours=hours - 1)
+
+    def window(frame: pd.DataFrame) -> pd.Series:
+        rows = frame[(frame["zone"] == zone) & frame["timestamp"].between(start_ts, end_ts)]
+        return rows.set_index("timestamp")[column].astype(int)
+
+    was, now = window(before), window(after)
+    was = was.reindex(now.index, fill_value=0)
+    new = now[(now == 1) & (was == 0)]
+    first = new.index.min() if len(new) else None
+    return InjectResult(
+        before_alarm_hours=int(was.sum()),
+        after_alarm_hours=int(now.sum()),
+        new_alarm_hours=len(new),
+        first_new_alarm=first,
+        hours_to_first_new=(first - start_ts) / pd.Timedelta(hours=1) if first is not None else None,
+    )
+
+
+__all__ = ["INJECTED_EVENT_ID", "PRESSURE_DROP_SCALE", "InjectResult", "compare_inject", "inject_leak"]

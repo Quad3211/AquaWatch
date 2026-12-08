@@ -1,66 +1,85 @@
-# AquaWatch architecture (Stage 0)
+# AquaWatch architecture
 
 **Owner:** Nathanael Coote (Team Lead)  
-**Status:** Stage 0 test product — layered pipeline, no microservices
+**Status:** research prototype — single package + Streamlit + optional SQLite store. No microservices, no SCADA write path.
 
 ## One-sentence model
 
-CSV readings → compare each zone/hour to its own normal → rule + Isolation Forest → ranked investigation alerts in Streamlit.
+Zone-hour CSV (or SQLite readings) → label-free expected-flow profile → registered detectors (`fit` / `score` / `alarms`) → event-level metrics and ranked investigation incidents → Streamlit / CLI / optional hourly job.
 
 ## Current runtime flow
 
 ```text
-data/*.csv
-    │
-    ▼
-src/aquawatch/data_loader.py      load, validate, chronological split
-    │
-    ▼
-src/aquawatch/model.py            zone/hour profile + deviation features
-    │
-    ├──────────────► src/aquawatch/baseline.py     25% flow rule
-    │
-    └──────────────► Isolation Forest    unusual combinations
-                        │
-                        ▼
-                   src/aquawatch/alerts.py         reason + next step
-                        │
-          ┌─────────────┴─────────────┐
-          ▼                           ▼
-     app.py (UI)              src/aquawatch/metrics.py
-                              scripts/AquaWatch_Evaluate.py
+data/*.csv  or  aquawatch ingest → SQLite (data/aquawatch.db)
+        │
+        ▼
+src/aquawatch/data_loader.py + schema.py     load, validate, chronological split
+        │
+        ▼
+src/aquawatch/model.py                       zone × day-type × hour profile + deviations
+        │
+        ├─ supply.py                         mask lock-offs + refill hours
+        ├─ sensor_health.py                  flag dead/flat meters (not leak alarms)
+        │
+        ▼
+src/aquawatch/pipeline.py                    one path for every detector
+        │
+        ▼
+src/aquawatch/detectors.py REGISTRY
+   Flow rule | Flow+pressure | Night flow | CUSUM
+   Isolation Forest (+ persistence, + neighbours)
+   Vote (k of 4)
+        │
+        ├─► alerts.py / workflow.py          incidents + crew state machine
+        ├─► metrics.py / report.py           event-level scorecard
+        └─► app.py | aquawatch CLI | score job
 ```
+
+Optional Explain / Ask AquaWatch: `plain_report.py` → `assistant.py` + `rag.py` + `llm.py` (Grok; no detection).
 
 ## Module seams (keep stable)
 
-| Module | Interface idea | Must not do |
+| Module | Responsibility | Must not do |
 |---|---|---|
-| `data_loader` | `load_sensor_csv()` / `chronological_split()` | Train models |
-| `model` | profile + deviations + Isolation Forest | Render UI |
-| `baseline` | rule predictions from `flow_rel_dev` | Use leak labels as features |
-| `alerts` | ranked table with explanation | Change model training |
-| `metrics` | precision/recall comparison | Talk to Streamlit widgets |
-| `app.py` | call `src/` only | Embed detection math |
+| `data_loader` / `schema` | Load and validate readings | Train models |
+| `model` | Profiles, deviations, Isolation Forest fit/save (skops) | Render UI; read leak labels for training |
+| `baseline` | Rule / MNF / CUSUM score functions | Use leak labels as features |
+| `detectors` | `REGISTRY`, `fit` / `score` / `alarms` | Bypass the pipeline |
+| `pipeline` | Shared scoring path | Own UI widgets |
+| `supply` / `sensor_health` | Mask ops / flag meters | Raise leak alarms on dead meters |
+| `metrics` / `report` | Event-level evaluation | Tune thresholds on the test window |
+| `alerts` / `workflow` | Incidents and NEW→…→CLOSED | Confirm leaks |
+| `repository` / migrations | All SQL for the operational store | Embed detection math |
+| `app.py` | Streamlit client of `src/` | Duplicate detector logic |
+| `assistant` / `rag` / `llm` | Chat and optional rewrites | Detect leaks or invent metrics |
 
 ## Design rules
 
-1. **Labels are evaluation-only** — never Isolation Forest input features.  
-2. **Chronological split** — no future readings in the training profile.  
-3. **UI is a client of `src/`** — detection stays testable without Streamlit.  
-4. **Alert language** — investigate / review, never “leak confirmed.”
+1. **Labels are evaluation-only** — `simulated_leak_label` / `simulated_event_id` never train. Enforced by tests.
+2. **Chronological split** — no future readings in the training profile.
+3. **Thresholds fixed in advance** — `configs/default.toml`; walk-forward tunes on validation only ([ADR 0002](adr/0002-label-free-threshold-tuning.md)).
+4. **UI and chat are clients of `src/`** — detection stays testable without Streamlit.
+5. **Alert language** — investigate / review, never “leak confirmed.”
+6. **Read-only analytics** — never connect to or control real utility systems.
+7. **Models via skops** — do not commit pickle/joblib under `models/`.
 
-## Staged evolution (research roadmap)
+## Settings and versioning
 
-| Stage | Architecture change | Research focus |
+- Typed settings: `src/aquawatch/settings.py` ← `configs/default.toml` (+ `AQUAWATCH__*` overrides). See [THRESHOLDS.md](THRESHOLDS.md) and [ADR 0001](adr/0001-settings-format.md).
+- Every evaluate/config print includes a settings fingerprint and git version.
+- Operational store: [DATA_PLATFORM.md](DATA_PLATFORM.md), [ADR 0003](adr/0003-sqlite-operational-store.md).
+
+## Staged evolution
+
+| Stage | What ships | Research focus |
 |---|---|---|
-| **0 (now)** | CSV → pandas → sklearn → Streamlit | Isolation Forest; NRW vs leaks; zone/hour baselines |
-| **1** | Better explanations, Plotly highlight, inject demo | Alert UX; false-positive cost for field teams |
-| **2** | SQLite/Postgres + field feedback loop | Labeling outcomes; privacy for utility CSVs |
-| **3** | Scheduled ingest, login, hosting | DMA/pressure-zone ops; sit beside NWC/Miya, not replace |
+| **0 (now)** | Package + detectors + Streamlit + evaluate/ablation + sim + benchmarks + SQLite path | Honest event metrics; supply masking; IF vs rules |
+| **1** | Polished demo / explain / investigation brief | Alert UX; false-alarm cost |
+| **D–E** | API, Docker, pilot runbook ([BUILD_GUIDE.md](BUILD_GUIDE.md)) | Shadow-mode ops; not live control |
 
 ## Team ownership of layers
 
-- **Data & Model:** Nickel + Nicholas (`src/data_loader`, `baseline`, `model`, `metrics`, `alerts` logic)
-- **Interface:** Jason + Romaro (`app.py`, charts, demo controls)
+- **Data & Model:** Nickel + Nicholas (`data_loader`, `baseline`, `model`, `detectors`, `metrics`, `simulate`)
+- **Interface:** Jason + Romaro (`app.py`, charts, pretend-leak, plain wording)
 - **Test & present:** Mahatma (checklist + live demo)
-- **Integrate / scope:** Nathanael (this doc, README, GitHub, gates)
+- **Integrate / scope:** Nathanael (docs, README, GitHub, gates, `AGENTS.md`)

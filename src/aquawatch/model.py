@@ -166,6 +166,27 @@ def add_deviations(frame: pd.DataFrame, profile: pd.DataFrame) -> pd.DataFrame:
 
 
 PERSISTENCE_COLS = ["flow_dev_6h", "flow_dev_24h"]
+NEIGHBOUR_COLS = ["neighbour_flow_rel_dev"]
+
+
+def add_neighbour_features(*frames: pd.DataFrame) -> None:
+    """Mean flow deviation of *other* zones at the same timestamp (label-free).
+
+    Shared-network pressure/flow effects show up as neighbours moving together.
+    Computed per frame in place; needs ``timestamp``, ``zone``, ``flow_rel_dev``.
+    """
+    for frame in frames:
+        if frame.empty or "flow_rel_dev" not in frame.columns:
+            for col in NEIGHBOUR_COLS:
+                if col not in frame.columns:
+                    frame[col] = pd.NA
+            continue
+        totals = frame.groupby("timestamp", sort=False)["flow_rel_dev"].transform("sum")
+        counts = frame.groupby("timestamp", sort=False)["flow_rel_dev"].transform("count")
+        # Exclude this zone: (sum - self) / (n - 1). Alone at an hour → 0 (no peers).
+        other_n = counts - 1
+        neighbour = (totals - frame["flow_rel_dev"]) / other_n.where(other_n > 0)
+        frame["neighbour_flow_rel_dev"] = neighbour.where(other_n > 0, 0.0)
 
 
 def add_persistence_features(history: pd.DataFrame, frame: pd.DataFrame) -> None:

@@ -1,15 +1,20 @@
 """The `aquawatch` command line.
 
-    aquawatch evaluate [--dataset demo|simulated|battledim] [--profile ...] [--cutoff ...]
+    aquawatch evaluate [--dataset demo|simulated|battledim|leakdb|halifax] [--profile ...] [--cutoff ...]
     aquawatch ablation [--dataset simulated|intermittent]   # which ingredients help?
     aquawatch train                     # save Isolation Forest + precomputed demo scores to models/
     aquawatch demo prepare|check        # precompute scored tables / AppTest safety check
     aquawatch simulate [--days --seed --out]   # needs WNTR (Python <= 3.13)
     aquawatch sizing simulate|analyse   # DMA sizing study (simulate needs WNTR)
     aquawatch battledim fetch|prepare   # download + convert the BattLeDIM benchmark
+    aquawatch leakdb fetch|prepare      # download + convert LeakDB Hanoi demo pack
+    aquawatch halifax fetch|prepare     # download + convert Halifax DMA1 (4TU; no leak labels)
+    aquawatch nrw                       # IWA NRW / UARL / ILI planning metrics (illustrative)
+    aquawatch ldim                      # LDIM-compatible run (BattLeDIM or LeakDB when prepared)
     aquawatch config                    # show effective settings + fingerprint
     aquawatch db | ingest | replay | score | status   # operational store and scoring job
     aquawatch incidents list|show|ack|check|close     # crew workflow (build guide D1)
+    aquawatch serve [--host --port --db]              # read-only REST API (needs the [api] extra)
 
 Heavy imports happen inside each command, so `aquawatch --help` stays fast and
 commands that need optional packages (WNTR) only fail when actually used.
@@ -25,6 +30,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
+
+from aquawatch.settings import PROFILE_CHOICES
 
 if TYPE_CHECKING:
     from aquawatch.repository import Database
@@ -66,7 +73,13 @@ def _evaluate(args: argparse.Namespace) -> int:
             step_days=args.step_days,
         )
         return 0
-    evaluate(args.dataset, cutoff=args.cutoff, profile=args.profile, detect_within=args.detect_within)
+    evaluate(
+        args.dataset,
+        cutoff=args.cutoff,
+        profile=args.profile,
+        detect_within=args.detect_within,
+        explain=getattr(args, "explain", False),
+    )
     return 0
 
 
@@ -120,6 +133,28 @@ def _score(args: argparse.Namespace) -> int:
             f"{r.alarm_hours} alarm hours; incidents: {r.incidents_created} new, "
             f"{r.incidents_updated} updated (run {r.run_id})"
         )
+    return 0
+
+
+def _serve(args: argparse.Namespace) -> int:
+    """Run the read-only REST API (build guide D2). Local only unless --host says otherwise."""
+    try:
+        import uvicorn
+
+        from aquawatch import api
+    except ImportError:
+        print('The API needs the optional extra: pip install -e ".[api]"', file=sys.stderr)
+        return 1
+    if args.db is not None:
+        api.DB_PATH = args.db
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(
+            f"Warning: serving on {args.host} makes the API reachable from other computers, "
+            "and it has no logins. Only do this inside a container or a trusted network.",
+            file=sys.stderr,
+        )
+    print(f"AquaWatch API on http://{args.host}:{args.port}  (docs: /docs, health: /health)")
+    uvicorn.run(api.app, host=args.host, port=args.port, log_level="info")
     return 0
 
 
@@ -303,16 +338,99 @@ def _battledim(args: argparse.Namespace) -> int:
     return 0
 
 
+def _leakdb(args: argparse.Namespace) -> int:
+    if args.step == "fetch":
+        from aquawatch.leakdb_fetch import fetch
+
+        return fetch()
+    from aquawatch import config
+    from aquawatch.leakdb import DEFAULT_MAX_SCENARIOS, convert, recommended_cutoff
+
+    max_scenarios = getattr(args, "max_scenarios", None) or DEFAULT_MAX_SCENARIOS
+    readings, events = convert(max_scenarios=max_scenarios)
+    config.LEAKDB_DIR.mkdir(parents=True, exist_ok=True)
+    readings.to_csv(config.LEAKDB_CSV, index=False)
+    events.to_csv(config.LEAKDB_EVENTS_CSV, index=False)
+    mid = recommended_cutoff(readings)
+    print(
+        f"{len(readings):,} hourly readings, {len(events)} leaks "
+        f"(first {max_scenarios} scenarios) -> {config.LEAKDB_DIR}"
+    )
+    print(f"Suggested chronological cutoff (mid timeline): {mid}")
+    print("AquaWatch detectors only — not the LeakDB MATLAB scorer.")
+    return 0
+
+
+def _halifax(args: argparse.Namespace) -> int:
+    if args.step == "fetch":
+        from aquawatch.halifax_fetch import fetch
+
+        return fetch()
+    from aquawatch import config
+    from aquawatch.halifax import convert, recommended_cutoff
+
+    readings = convert()
+    config.HALIFAX_DIR.mkdir(parents=True, exist_ok=True)
+    readings.to_csv(config.HALIFAX_CSV, index=False)
+    mid = recommended_cutoff(readings)
+    print(f"{len(readings):,} hourly readings (no leak labels) -> {config.HALIFAX_DIR}")
+    print(f"Suggested chronological cutoff: {mid}")
+    print("Real DMA flow/pressure from 4TU — alarm density only; not leak confirmation.")
+    return 0
+
+
 def _config(args: argparse.Namespace) -> int:
     import json
     from dataclasses import asdict
 
+    from aquawatch.baseline import cusum_arl0_hours
     from aquawatch.settings import get_settings
 
     settings = get_settings()
     print(json.dumps(asdict(settings), indent=2, default=str))
     print(f"fingerprint: {settings.fingerprint()}")
+    if args.cusum_arl0:
+        arl = cusum_arl0_hours()
+        print(
+            f"CUSUM design ARL0 (hours to first false alarm under N(0,1), "
+            f"k={settings.cusum.k}, h={settings.cusum.h}): {arl:.0f}"
+        )
     return 0
+
+
+def _nrw(args: argparse.Namespace) -> int:
+    from aquawatch.nrw import NrwInputs, compute_nrw, demo_scenario
+
+    if args.demo or args.system_input is None:
+        result = demo_scenario()
+        print("Demo scenario (illustrative volumes — not NWC data):")
+    else:
+        result = compute_nrw(
+            NrwInputs(
+                system_input_m3=args.system_input,
+                billed_authorized_m3=args.billed,
+                unbilled_authorized_m3=args.unbilled,
+                apparent_losses_m3=args.apparent,
+                Lm_km=args.mains_km,
+                Nc=args.connections,
+                Lp_km=args.service_km,
+                P_m=args.pressure_m,
+            )
+        )
+    print(f"  System input:     {result.system_input_m3:,.0f} m³/year")
+    print(f"  Authorized use:   {result.authorized_consumption_m3:,.0f} m³/year")
+    print(f"  NRW:              {result.nrw_m3:,.0f} m³/year ({result.nrw_share:.0%})")
+    print(f"  Real losses:      {result.real_losses_m3:,.0f} m³/year")
+    print(f"  UARL:             {result.uarl_m3_per_year:,.0f} m³/year")
+    print(f"  ILI:              {result.ili:.2f}  ({result.world_bank_band})")
+    print(result.note)
+    return 0
+
+
+def _ldim(args: argparse.Namespace) -> int:
+    from aquawatch.ldim_adapter import run_ldim_benchmark
+
+    return run_ldim_benchmark(dataset=args.dataset)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -322,13 +440,18 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     ev = sub.add_parser("evaluate", help="Compare every detector on a dataset (event-level).")
-    ev.add_argument("--dataset", choices=["demo", "simulated", "intermittent", "battledim"], default="demo")
+    ev.add_argument(
+        "--dataset",
+        choices=["demo", "simulated", "intermittent", "battledim", "leakdb", "halifax"],
+        default="demo",
+    )
     ev.add_argument("--cutoff", type=_iso_date, help="Override the train/test cutoff date (YYYY-MM-DD).")
     ev.add_argument(
         "--profile",
-        choices=["hour", "day_type", "hour_of_week", "rolling"],
+        choices=list(PROFILE_CHOICES),
         help="How expected flow is looked up (default: [profile] by in configs/default.toml). "
-        "'rolling' = median of the previous rolling_days days, updated over time.",
+        "'rolling' = median of the previous rolling_days days, updated over time; "
+        "'forecast' = learned gradient-boosting forecast of normal (docs/FORECAST.md).",
     )
     ev.add_argument(
         "--detect-within",
@@ -350,12 +473,18 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--val-days", type=int, help="Walk-forward: validation window length in days.")
     ev.add_argument("--test-days", type=int, help="Walk-forward: test window length in days.")
     ev.add_argument("--step-days", type=int, help="Walk-forward: how far each fold moves forward, in days.")
+    ev.add_argument(
+        "--explain",
+        action="store_true",
+        help="After the local plain-language summary, optionally rewrite it with Grok + RAG "
+        "(needs GROK_API_KEY; ignored for walk-forward).",
+    )
     ev.set_defaults(func=_evaluate)
 
     ab = sub.add_parser("ablation", help="Walk-forward ablation: does pressure, persistence or voting help?")
     ab.add_argument("--dataset", choices=["simulated", "intermittent"], default="simulated")
     ab.add_argument("--budget", type=float, help="Alarms per zone-week the threshold tuning may allow.")
-    ab.add_argument("--profile", choices=["hour", "day_type", "hour_of_week", "rolling"])
+    ab.add_argument("--profile", choices=list(PROFILE_CHOICES))
     ab.set_defaults(func=_ablation)
 
     tr = sub.add_parser(
@@ -423,6 +552,14 @@ def build_parser() -> argparse.ArgumentParser:
     stp.add_argument("--db", type=Path, help=db_help)
     stp.set_defaults(func=_status)
 
+    srv = sub.add_parser("serve", help='Run the read-only REST API (needs: pip install -e ".[api]").')
+    srv.add_argument(
+        "--host", default="127.0.0.1", help="Address to listen on (default: this computer only)."
+    )
+    srv.add_argument("--port", type=int, default=8000)
+    srv.add_argument("--db", type=Path, help=db_help)
+    srv.set_defaults(func=_serve)
+
     inc = sub.add_parser("incidents", help="List and advance incidents through the crew workflow (D1).")
     inc_sub = inc.add_subparsers(dest="incidents_action", required=True)
     inc_list = inc_sub.add_parser("list", help="List incidents (optional --status filter).")
@@ -452,11 +589,50 @@ def build_parser() -> argparse.ArgumentParser:
         p.set_defaults(func=_incidents)
 
     cf = sub.add_parser("config", help="Show the effective settings and their fingerprint.")
+    cf.add_argument(
+        "--cusum-arl0",
+        action="store_true",
+        help="Also print Monte-Carlo CUSUM ARL0 under N(0,1) for the fixed k/h (design check only).",
+    )
     cf.set_defaults(func=_config)
+
+    nr = sub.add_parser("nrw", help="IWA NRW / UARL / ILI planning metrics (illustrative, not NWC data).")
+    nr.add_argument("--demo", action="store_true", help="Use the documented demo scenario (default).")
+    nr.add_argument("--system-input", type=float, help="System input volume (m³/year).")
+    nr.add_argument("--billed", type=float, default=0.0, help="Billed authorized consumption (m³/year).")
+    nr.add_argument("--unbilled", type=float, default=0.0, help="Unbilled authorized consumption (m³/year).")
+    nr.add_argument("--apparent", type=float, default=0.0, help="Apparent losses (m³/year).")
+    nr.add_argument("--mains-km", type=float, default=50.0, help="Mains length (km).")
+    nr.add_argument("--connections", type=int, default=2000, help="Number of service connections.")
+    nr.add_argument("--service-km", type=float, default=20.0, help="Private service pipe length (km).")
+    nr.add_argument("--pressure-m", type=float, default=40.0, help="Average pressure (m of head).")
+    nr.set_defaults(func=_nrw)
+
+    ld = sub.add_parser(
+        "ldim",
+        help="Run selected AquaWatch detectors through LDIM wrappers "
+        "(needs prepared BattLeDIM or LeakDB data).",
+    )
+    ld.add_argument("--dataset", choices=["battledim", "leakdb"], default="battledim")
+    ld.set_defaults(func=_ldim)
 
     bd = sub.add_parser("battledim", help="BattLeDIM benchmark (docs/BATTLEDIM.md).")
     bd.add_argument("step", choices=["fetch", "prepare"])
     bd.set_defaults(func=_battledim)
+
+    lk = sub.add_parser("leakdb", help="LeakDB Hanoi demo pack (docs/LEAKDB.md).")
+    lk.add_argument("step", choices=["fetch", "prepare"])
+    lk.add_argument(
+        "--max-scenarios",
+        type=int,
+        default=None,
+        help="How many Hanoi scenarios to convert (default 20).",
+    )
+    lk.set_defaults(func=_leakdb)
+
+    hx = sub.add_parser("halifax", help="Halifax DMA1 pack from 4TU (docs/HALIFAX.md).")
+    hx.add_argument("step", choices=["fetch", "prepare"])
+    hx.set_defaults(func=_halifax)
     return parser
 
 

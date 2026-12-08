@@ -11,3 +11,7 @@ plotly>=5.18,<8
 # Install the aquawatch package itself (editable) so `import aquawatch` and the
 # `aquawatch` command work.
 -e .
+# Optional REST API (`aquawatch serve`): pip install -e ".[api]"
+# PyPI ldimbenchmark cannot be co-installed (pandas<2 + wntr 0.5 vs our pandas>=2).
+# AquaWatch ships LDIMMethodBase-compatible wrappers in aquawatch.ldim_adapter;
+# run `aquawatch ldim` against prepared BattLeDIM without that package.

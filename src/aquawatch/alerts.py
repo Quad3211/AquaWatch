@@ -12,17 +12,18 @@ from aquawatch.settings import get_settings
 
 
 def _reason(row: pd.Series) -> str:
+    """One hour's reason, in words someone without water training can follow."""
     flow_bit = (
-        "Flow above its usual level for this zone, hour and day type"
+        "More water than normal went into this area for this time of day"
         if row.get("flow_rel_dev", 0) > 0.10
-        else "Flow pattern looks unusual for this zone, hour and day type"
+        else "The water going into this area looked unusual for this time of day"
     )
     press_bit = (
-        "pressure index drops at the same time"
+        "and the water pressure dropped at the same time"
         if row.get("pressure_dev", 0) < -2
-        else "pressure also differs from its usual level"
+        else "and the water pressure was also different from normal"
     )
-    return f"{flow_bit}; {press_bit}."
+    return f"{flow_bit}, {press_bit}."
 
 
 def build_alert_table(
@@ -53,7 +54,7 @@ def build_alert_table(
         )
 
     alerts["reason"] = alerts.apply(_reason, axis=1)
-    alerts["next_step"] = "Check logger quality; request field verification."
+    alerts["next_step"] = "Check that the meter is working, then ask a crew to check on site."
     alerts["source"] = source or ("Isolation Forest" if prediction_col == "ai_pred" else "Simple flow rule")
 
     # Stronger combined deviation sorts higher (more urgent review).
@@ -80,7 +81,20 @@ def build_alert_table(
 
 
 STATUS_LABELS = {IncidentStatus.NEW: "New: verify"}
-NEXT_STEP = "Check logger quality; send crew for acoustic survey if confirmed."
+
+
+def _incident_reason(peak_rise: float, hours: int) -> str:
+    """'Up to 29% more water than normal went in, over 11 hours.' (plain words, no units)."""
+    span = f"{hours} hour{'s' if hours != 1 else ''}"
+    if peak_rise > 0.005:
+        return f"Up to {peak_rise:.0%} more water than normal went into this area, over {span}."
+    return f"The water going into this area looked unusual for {span}."
+
+
+NEXT_STEP = (
+    "First check that the area's meter is working properly. If it is, send a crew to listen for the leak "
+    "(an acoustic survey)."
+)
 
 
 def build_incidents(
@@ -130,11 +144,17 @@ def build_incidents(
     truth = true_events(scored) if "simulated_event_id" in scored.columns else pd.DataFrame()
     incidents = []
     for row in runs.itertuples():
-        parts = [f"Inflow up to {row.peak_rise:+.0%} above usual for {row.hours} h"]
+        parts = [_incident_reason(row.peak_rise, int(row.hours))]
         if row.pressure_change < -0.5:
-            parts.append(f"pressure {row.pressure_change:+.1f} {pressure_unit} at the same time")
+            parts.append(
+                "The water pressure dropped a little at the same time "
+                f"(about {-row.pressure_change:.1f} {pressure_unit})."
+            )
         if row.night_hours:
-            parts.append("raised during the night, when legitimate use is lowest")
+            parts.append(
+                "Some of it was at night, when people use the least water, "
+                "so it is worth checking for a leak."
+            )
         matched: tuple[str, ...] = ()
         if not truth.empty:
             overlaps = (truth["zone"] == row.zone) & (truth["start"] <= row.end) & (truth["end"] >= row.start)
@@ -150,7 +170,7 @@ def build_incidents(
                 est_volume=float(row.volume),
                 peak_flow_rise=float(row.peak_rise),
                 pressure_change=float(row.pressure_change),
-                reason="; ".join(parts) + ".",
+                reason=" ".join(parts),
                 matched_events=matched,
                 labelled=not truth.empty,
             )

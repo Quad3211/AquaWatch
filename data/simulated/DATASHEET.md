@@ -42,20 +42,26 @@ The cutoff `2026-07-31` (`[datasets.simulated]` in `configs/default.toml`) gives
 ## Results (`python scripts/AquaWatch_Evaluate.py --dataset simulated`)
 21 leaks are scored in the test window. Expected flow uses the weekday/weekend × hour profile (`[profile] by = "day_type"` in `configs/default.toml`). Baseline thresholds are set once in `config.py` from standard practice; they were not tuned on the test window.
 
-| Method | Leak events caught | Real / all alarms | False alarms per zone-week | Median hours to detect | Leaks < 5% of inflow caught |
-|---|---|---|---|---|---|
-| Simple flow rule (> 25%) | 10/21 (26–70%) | 36/36 | 0.0 | 22 | 0/8 |
-| Flow + pressure rule | 19/21 (70–99%) | 137/154 | 0.4 | 5 | 7/8 |
-| Night flow (MNF) | 18/21 (64–97%) | 44/44 | 0.0 | 13 | 6/8 |
-| CUSUM on flow | 21/21 (84–100%) | 22/37 | 0.4 | 5 | 8/8 |
-| Isolation Forest | 18/21 (64–97%) | 128/167 | 0.9 | 6 | 6/8 |
-| Random (same alarm budget as AI) | 18/21 (64–97%) | 35/161 | 2.9 | 8 | — |
+| Method | Leak events caught | Real / all alarms | False alarms per zone-week | Alarm density (episodes / zone-week) | Median hours to detect | Leaks < 5% of inflow caught |
+|---|---|---|---|---|---|---|
+| Simple flow rule (> 25%) | 10/21 (26–70%) | 36/36 | 0.0 | 0.8 | 22 | 0/8 |
+| Flow + pressure rule | 19/21 (70–99%) | 137/154 | 0.4 | 3.6 | 5 | 7/8 |
+| Night flow (MNF) | 21/21 (84–100%) | 48/50 | 0.0 | 1.2 | 14 | 8/8 |
+| CUSUM on flow | 21/21 (84–100%) | 22/37 | 0.4 | 0.9 | 5 | 8/8 |
+| Isolation Forest | 18/21 (64–97%) | 128/167 | 0.9 | 3.9 | 6 | 6/8 |
+| Isolation Forest + persistence | 10/21 (26–70%) | 41/41 | 0.0 | 1.0 | 22 | 0/8 |
+| Isolation Forest + neighbours | 13/21 (38–82%) | 77/101 | 0.6 | 2.4 | 22 | 4/8 |
+| Vote (k of 4) | 21/21 (84–100%) | 24/46 | 0.5 | 1.1 | 4 | 8/8 |
+| Random (same alarm budget as AI) | 18/21 (64–97%) | 35/161 | 2.9 | 3.8 | 8 | — |
+
+Night flow uses a **lagged** night baseline (`[night_flow] baseline_lag_nights` in `configs/default.toml`): the median/MAD of nights in `[t − lag − lookback, t − lag)`, so a new leak cannot enter its own baseline. CUSUM can **hold** its statistic across supply-masked hours (`[cusum] hold_on_supply_mask`); design ARL0 under N(0,1) is printable via `aquawatch config --cusum-arl0` (not used to retune the test window).
 
 What this shows:
 - **Isolation Forest does not beat the standard baselines here.**
   - The flow-and-pressure rule sees the same two signals as Isolation Forest. It catches more leaks with fewer than half the false alarms.
-  - CUSUM catches every leak, including all 8 small ones.
-  - Night flow raises no false alarms at all, but it detects later, because it only decides once per night.
+  - CUSUM and lagged night flow catch every leak, including all 8 small ones; night flow still decides once per night so median time to detect is longer.
+  - **Neighbours feature (experimental):** mean flow deviation of other zones at the same hour is label-free. On this split it catches 13/21 at 0.6 false alarms per zone-week — behind plain Isolation Forest (18/21) and the flow + pressure rule (19/21). It stays selectable; the app default is unchanged.
+  - **Alarm density** (judged episodes per zone-week) sits beside false alarms per zone-week: a high catch rate with dense alarming is often just more alarms, not better precision.
 - **The weekend fix mattered.** With the old hour-of-day profile (`--profile hour`), almost every false alarm fell on a weekend. Isolation Forest went from 5.6 to 0.9 false alarms per zone-week after the fix, and its median detection time fell from 28 to 6 hours.
 - **CUSUM's alarms run on after a repair.** Its 37 alarm episodes are few, but 15 of them are false, because the build-up takes hours to fall back after a leak ends.
 - **Event recall alone can be gamed.** Leaks last days, so random alarms also "catch" 18/21. Always read recall together with false alarms per zone-week and the real/all alarms column.
@@ -104,15 +110,15 @@ Results (`aquawatch evaluate --dataset intermittent`, last 60 days, 20 leaks), f
 |---|---|---|---|
 | Simple flow rule | 0.9 | **0.0** | 15/20 |
 | Flow + pressure rule | 1.1 | **0.2** | 19/20 |
-| Night flow (MNF) | 0.2 | **0.0** | 12/20 |
+| Night flow (MNF) | 0.2 | **0.0** | 13/20 |
 | CUSUM on flow | 1.0 | **0.3** | 20/20 |
 | Isolation Forest | 4.9 | **0.5** | 13/20 |
 | Random (same budget as AI) | 5.2 | 1.1 | 10/20 |
 
 By supply type (with handling):
-- **Intermittent zones (8 leaks):** CUSUM catches 8/8, the flow + pressure rule 7/8, the simple rule 6/8, Isolation Forest 5/8.
+- **Intermittent zones (8 leaks):** CUSUM catches 8/8, the flow + pressure rule 7/8, the simple rule 6/8, Isolation Forest 5/8, night flow 2/8.
 - **Continuous zones (12 leaks):** CUSUM and the flow + pressure rule catch 12/12, night flow 11/12.
-- **Night flow is the weak point in intermittent zones** (1/8): cuts at night blank out the window it relies on. A utility with night-time lock-offs should not rely on night flow in those zones.
+- **Night flow is the weak point in intermittent zones** (2/8): cuts at night blank out the window it relies on. A utility with night-time lock-offs should not rely on night flow in those zones.
 - Leaks that start during a cut or a refill are only seen once supply is back to normal.
 
 ## Ablation: does each ingredient help? (`aquawatch ablation`)
@@ -133,14 +139,15 @@ What this shows:
 - **Pressure does not help Isolation Forest here.** It is roughly neutral on the standard network and harmful under intermittent supply, where neighbours' refills move pressure on the shared main.
 - **Persistence helps tuned Isolation Forest** (11 → 17 leaks on the standard network at similar false alarms), but it is still behind CUSUM, which accumulates evidence over time by design.
 - **The vote is the most consistent detector:** 23/25 on both networks, with the lowest false alarms under intermittent supply.
-- Following the guide's rule that only changes that beat the baseline become defaults, the standard Isolation Forest keeps its features. Persistence and the vote are added as separate detectors.
+- Following the guide's rule that only changes that beat the baseline become defaults, the standard Isolation Forest keeps its features. Persistence, neighbours and the vote are added as separate detectors.
 
 ## Known limits (not yet simulated)
-- Intermittent supply and lock-off schedules, which are common in Jamaica
-- Theft or unexplained consumption
-- Meter drift, flatlines and data gaps
+- Theft or unexplained consumption (a sustained step may be leak *or* illegal use)
+- Meter drift, random gaps and timestamp faults beyond the simple sensor-health flags
 - Seasonal or holiday demand changes
-- Tank or pump operations
+- Explicit tank or pump operations (beyond inlet flow / far-end pressure)
 - Real customer counts, and calibration against any NWC network
+
+Intermittent lock-offs **are** simulated in `data/simulated/intermittent/` (`--dataset intermittent`); see the intermittent section above. Flat-lines and zero meters are handled in software (`sensor_health.py`), not as rich fault injections in the hydraulic run.
 
 Every result on this dataset shows how a detector behaves on a plausible simulated network, not how it performs in the field.

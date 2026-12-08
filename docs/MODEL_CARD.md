@@ -7,7 +7,7 @@ This card follows the "model card" idea (Mitchell et al., 2019): what the detect
 |---|---|
 | What it does | Flags hours when a metered zone's (DMA's) inflow and pressure look unusual compared with the zone's own history, so a person can **investigate**. |
 | Output | Alarm episodes merged into incidents, each with start time, duration, extra flow above expected, estimated extra water and a plain-language reason. |
-| Detectors | Simple flow rule, flow + pressure rule, night flow (MNF), CUSUM on flow, Isolation Forest, Isolation Forest + persistence, and a vote (at least 2 of 4 core detectors agreeing). |
+| Detectors | Simple flow rule, flow + pressure rule, night flow (MNF), CUSUM on flow, Isolation Forest, Isolation Forest + persistence, Isolation Forest + neighbours (experimental shared-network feature), and a vote (at least 2 of 4 core detectors agreeing). |
 | Owner | AquaWatch Jamaica group project (research prototype). Not endorsed by NWC or any utility. |
 | Versioning | Every run prints a settings fingerprint and the git version (`aquawatch config`, `aquawatch evaluate`). The saved model stores both in `models/model_metadata.json`. |
 
@@ -46,12 +46,15 @@ Each is compared with **random alarms at the same alarm budget**.
 
 | Test | Data | Key result |
 |---|---|---|
-| Single split | 120-day, 5-zone WNTR simulation, 21 test leaks | Flow + pressure rule 19/21 at 0.4 false alarms per zone-week. CUSUM 21/21 at 0.4. Isolation Forest 18/21 at 0.9. Random 18/21 at 2.9. |
+| Single split | 120-day, 5-zone WNTR simulation, 21 test leaks | Flow + pressure rule 19/21 at 0.4 false alarms per zone-week (density 3.6). Lagged night flow 21/21 at 0.0 (density 1.2). CUSUM 21/21 at 0.4. Isolation Forest 18/21 at 0.9 (density 3.9). Vote 21/21 at 0.5. Random 18/21 at 2.9. |
 | Walk-forward, 4 folds, tuned to 1 alarm per zone-week | Same simulation, 25 test leaks | **CUSUM 24/25 at 0.28.** Vote 23/25 at 0.35. Isolation Forest + persistence 17/25 at 0.12. Isolation Forest 11/25 at 0.10. Random 7/25 at 0.90. |
-| Intermittent supply, single split | Zones 04–05 on irregular lock-offs, 20 test leaks | With supply handling, false alarms per zone-week: rule 0.0, flow + pressure 0.2, CUSUM 0.3, Isolation Forest 0.5 (4.9 without handling). CUSUM catches 20/20. |
+| Intermittent supply, single split | Zones 04–05 on irregular lock-offs, 20 test leaks | With supply handling, false alarms per zone-week: rule 0.0, flow + pressure 0.2, night flow 0.0, CUSUM 0.3, Isolation Forest 0.5 (4.9 without handling). CUSUM catches 20/20; night flow 13/20 (weak in lock-off zones). |
 | Intermittent supply, walk-forward | Same, 25 test leaks | **Vote 23/25 at 0.20.** CUSUM 18/25 at 0.42 when tuned, 24/25 at 0.47 with defaults. |
 | Zone size | Zones of 10–200 m³/h with 2–10 m³/h leaks | Leaks of 20% or more of zone inflow are caught within a day almost always; under 10% they are mostly missed. |
-| BattLeDIM 2020 | One meter for a whole town, 2019 test year | **No detector reliably beats random alarms.** The zone is too large for its 2–7% leaks. |
+| BattLeDIM 2020 | One meter for a whole town, 2019 test year | **No detector reliably beats random alarms.** The zone is too large for its 2–7% leaks. Not the official ASCE leaderboard. |
+| LeakDB (Hanoi demo) | Network-aggregate demands + median pressure | Optional second public benchmark; AquaWatch detectors only — not the LeakDB MATLAB scorer. |
+
+Optional **learned forecast of normal** (`--profile forecast`, gradient boosting, label-free): mixed in walk-forward tests: CUSUM 18/25 → 23/25 under intermittent supply and the vote's false alarms 0.38 → 0.15 on the simulated network, but Isolation Forest 14/25 → 11/25 under intermittent supply. Not the default. See [FORECAST.md](FORECAST.md).
 
 ## Recommendations from the evidence
 - **CUSUM** for small DMAs with continuous supply. The **vote** where supply is intermittent, or where crews can only handle a few alarms.

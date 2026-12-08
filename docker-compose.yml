@@ -1,0 +1,58 @@
+# AquaWatch stack (build guide E1): API + hourly scoring worker + dashboard, sharing one store.
+#
+#   docker compose up -d --build
+#   docker compose run --rm api aquawatch replay --dataset simulated --until "2026-07-31 00:00"
+#   docker compose run --rm api aquawatch score
+#   open http://127.0.0.1:8000/docs   (API)   and   http://127.0.0.1:8501   (dashboard)
+#
+# Ports are published on 127.0.0.1 only: the API has no logins (student submission).
+# A real pilot must add authentication before exposing it (build guide E4).
+
+x-aquawatch: &aquawatch
+  build: .
+  image: aquawatch:local
+  volumes:
+    - aquawatch-data:/data
+  environment:
+    AQUAWATCH__DATABASE__PATH: /data/aquawatch.db
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *aquawatch
+    command: ["aquawatch", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    <<: *aquawatch
+    # The hourly scoring job: score whatever new hours have arrived, then wait an hour.
+    command: ["sh", "-c", "while true; do aquawatch score || true; sleep 3600; done"]
+    healthcheck:
+      disable: true
+
+  dashboard:
+    <<: *aquawatch
+    command:
+      - streamlit
+      - run
+      - app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+    environment:
+      AQUAWATCH__DATABASE__PATH: /data/aquawatch.db
+      # The "Live warnings" tab reads the API over the compose network (build guide D3).
+      AQUAWATCH_API_URL: http://api:8000
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:8501:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+
+volumes:
+  aquawatch-data:

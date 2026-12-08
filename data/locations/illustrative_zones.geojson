@@ -1,0 +1,195 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "zone": "Zone 01",
+    "note": "illustrative shape, not a real boundary"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -76.8055,
+       18.0076
+      ],
+      [
+       -76.7945,
+       18.0076
+      ],
+      [
+       -76.79395,
+       18.0131
+      ],
+      [
+       -76.7989,
+       18.01695
+      ],
+      [
+       -76.8055,
+       18.01585
+      ],
+      [
+       -76.8055,
+       18.0076
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "zone": "Zone 02",
+    "note": "illustrative shape, not a real boundary"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -76.7875,
+       18.0186
+      ],
+      [
+       -76.7765,
+       18.0186
+      ],
+      [
+       -76.77595,
+       18.0241
+      ],
+      [
+       -76.7809,
+       18.02795
+      ],
+      [
+       -76.7875,
+       18.02685
+      ],
+      [
+       -76.7875,
+       18.0186
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "zone": "Zone 03",
+    "note": "illustrative shape, not a real boundary"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -76.7735,
+       18.0016
+      ],
+      [
+       -76.7625,
+       18.0016
+      ],
+      [
+       -76.76195,
+       18.0071
+      ],
+      [
+       -76.7669,
+       18.01095
+      ],
+      [
+       -76.7735,
+       18.00985
+      ],
+      [
+       -76.7735,
+       18.0016
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "zone": "Zone 04",
+    "note": "illustrative shape, not a real boundary"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -76.7655,
+       18.0286
+      ],
+      [
+       -76.7545,
+       18.0286
+      ],
+      [
+       -76.75395,
+       18.0341
+      ],
+      [
+       -76.7589,
+       18.03795
+      ],
+      [
+       -76.7655,
+       18.03685
+      ],
+      [
+       -76.7655,
+       18.0286
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "zone": "Zone 05",
+    "note": "illustrative shape, not a real boundary"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -76.7505,
+       18.0136
+      ],
+      [
+       -76.7395,
+       18.0136
+      ],
+      [
+       -76.73895,
+       18.0191
+      ],
+      [
+       -76.7439,
+       18.02295
+      ],
+      [
+       -76.7505,
+       18.02185
+      ],
+      [
+       -76.7505,
+       18.0136
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

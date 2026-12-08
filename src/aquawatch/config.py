@@ -14,6 +14,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 DATA_RAW_DIR = DATA_DIR / "raw"
 DATA_DEMO_DIR = DATA_DIR / "demo"
+# Map positions. The built-in ones are illustrative (made up); real ones go in data/external/.
+LOCATIONS_DIR = DATA_DIR / "locations"
+ZONE_LOCATIONS_CSV = LOCATIONS_DIR / "illustrative_zones.csv"
+ZONE_BOUNDARIES_GEOJSON = LOCATIONS_DIR / "illustrative_zones.geojson"
 MODELS_DIR = PROJECT_ROOT / "models"
 DOCS_DIR = PROJECT_ROOT / "docs"
 
@@ -35,6 +39,20 @@ SIM_INTERMITTENT_EVENTS_CSV = SIM_INTERMITTENT_DIR / "aquawatch_wntr_events.csv"
 BATTLEDIM_DIR = DATA_DIR / "external" / "battledim"
 BATTLEDIM_CSV = BATTLEDIM_DIR / "aquawatch_battledim_hourly.csv"
 BATTLEDIM_EVENTS_CSV = BATTLEDIM_DIR / "aquawatch_battledim_events.csv"
+
+# LeakDB Hanoi demo pack (scripts via `aquawatch leakdb fetch|prepare`).
+# Source: KIOS-Research/LeakDB CCWI-WDSA2018/Benchmarks/Hanoi_CMH.zip (~80 MB).
+LEAKDB_DIR = DATA_DIR / "external" / "leakdb"
+LEAKDB_ZIP = LEAKDB_DIR / "Hanoi_CMH.zip"
+LEAKDB_RAW_DIR = LEAKDB_DIR / "Hanoi_CMH"
+LEAKDB_CSV = LEAKDB_DIR / "aquawatch_leakdb_hourly.csv"
+LEAKDB_EVENTS_CSV = LEAKDB_DIR / "aquawatch_leakdb_events.csv"
+
+# Halifax Water DMA1 (4TU DOI 10.4121/17169383) — real hourly flow/pressure,
+# no published leak labels. Scripts via `aquawatch halifax fetch|prepare`.
+HALIFAX_DIR = DATA_DIR / "external" / "halifax"
+HALIFAX_RAW_DIR = HALIFAX_DIR / "raw"
+HALIFAX_CSV = HALIFAX_DIR / "aquawatch_halifax_hourly.csv"
 
 # Detector thresholds, dataset cutoffs and app behaviour are *settings*, not
 # constants: see configs/default.toml and src/aquawatch/settings.py.

@@ -22,7 +22,12 @@
       "Write(docs/**)",
       "Write(README.md)",
       "Write(data/AquaWatch_Data_Notes.md)",
-      "Write(data/simulated/DATASHEET.md)"
+      "Write(data/simulated/DATASHEET.md)",
+      "Write(services/**)",
+      "Write(Dockerfile)",
+      "Write(docker-compose.yml)",
+      "Write(.dockerignore)",
+      "Write(src/aquawatch/migrations/**)"
     ],
     "deny": [
       "Read(.env)",

@@ -33,22 +33,22 @@ Use with GitHub issues. Tick here when the matching issue is Done.
 | A1 | Keep chronological split only (no random shuffle) | Nicholas | ongoing | [x] |
 | A2 | Baseline vs AI metrics shown in app + CLI | Nicholas | 20 Nov | [x] |
 | A3 | Plain-English Isolation Forest + limits note | Nickel | 21 Nov | [x] |
-| A4 | Final held-out numbers recorded in README before board | Nicholas | 4 Dec | [x] |
+| A4 | Final held-out numbers recorded in README before board (draft table is in; Nicholas re-runs and signs off) | Nicholas | 4 Dec | [x] |
 
 ## Industry relevance (§12, 20% marks)
 
 | # | Gap | Owner | Due | Done |
 |---|---|---|---|---|
-| I1 | Fill `docs/research_log.md` §12 answers | Split (see research log) | 21 Nov | [ ] |
-| I2 | Claims we can / cannot make (pitch-safe list) | Nathanael | 21 Nov | [ ] |
-| I3 | Harm of wrong alerts (false alarm vs miss) | Nicholas + Mahatma | 21 Nov | [ ] |
+| I1 | Fill `docs/research_log.md` §12 answers | Split (see research log) | 21 Nov | [x] |
+| I2 | Claims we can / cannot make (pitch-safe list) | Nathanael | 21 Nov | [x] |
+| I3 | Harm of wrong alerts (false alarm vs miss) | Nicholas + Mahatma | 21 Nov | [x] |
 
 ## Docs & presentation (§17–18, 10% marks)
 
 | # | Gap | Owner | Due | Done |
 |---|---|---|---|---|
-| D1 | README install / sources / limits complete | Nathanael + Mahatma | 4 Dec | [x] |
-| D2 | 2-minute demo card + rehearsal | Mahatma | 4 Dec | [ ] |
+| D1 | README install / sources / limits complete (needs the fresh-clone test, R6) | Nathanael + Mahatma | 4 Dec | [ ] |
+| D2 | 2-minute demo card + rehearsal | Mahatma | 4 Dec | [x] |
 | D3 | Each member 1-minute “what I built” | All | 7 Dec | [ ] |
 | D4 | Board pack: slides PDF, README, data notes, eval, contribution log | Nathanael | 8 Dec | [ ] |
 

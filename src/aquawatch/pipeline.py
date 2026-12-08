@@ -2,7 +2,7 @@
 
 Owner: Nickel Small / Nicholas Smalling
 
-Builds the deviation features once (static or rolling expected-flow profile),
+Builds the deviation features once (static, rolling or learned-forecast expected-flow profile),
 then fits and runs every detector in ``aquawatch.detectors.REGISTRY``.
 """
 
@@ -15,6 +15,7 @@ import pandas as pd
 from aquawatch.detectors import METHODS, Detector, build_detectors  # noqa: F401  (METHODS re-exported)
 from aquawatch.model import (
     add_deviations,
+    add_neighbour_features,
     add_persistence_features,
     add_rolling_deviations,
     build_zone_hour_profile,
@@ -33,10 +34,16 @@ def build_features(
     if profile_by == "rolling":
         # Baseline = median of the previous weeks, updated as time moves on.
         train_f, test_f = add_rolling_deviations(train, test)
+    elif profile_by == "forecast":
+        # Learned normal: gradient-boosting forecast, label-free (aquawatch.forecast).
+        from aquawatch.forecast import add_forecast_deviations
+
+        train_f, test_f = add_forecast_deviations(train, test)
     else:
         profile = build_zone_hour_profile(train, by=profile_by)
         train_f, test_f = add_deviations(train, profile), add_deviations(test, profile)
     add_persistence_features(train_f, test_f)
+    add_neighbour_features(train_f, test_f)
     return train_f, test_f
 
 

@@ -9,6 +9,10 @@ from aquawatch import config
 from aquawatch.demo import BUILTIN
 from aquawatch.metrics import METHODS
 
+INJECT_LABEL = "Add the leak and check"
+# One of these must appear after the click (see the Try it tab in app.py).
+INJECT_ANSWERS = ("Flagged for investigation", "Not flagged")
+
 
 def run_demo_check() -> int:
     """Load every built-in dataset, switch detectors, run one inject; print timings."""
@@ -35,9 +39,10 @@ def run_demo_check() -> int:
     if not banner_ok:
         failures.append("simulated-data banner missing on cold start")
 
-    builtin_labels = {info["label"] for info in BUILTIN.values()}
+    # Radio options use short sidebar_label values (see app.DATASETS), not BUILTIN["label"].
+    sidebar_labels = {str(info["sidebar_label"]) for info in BUILTIN.values()}
     for label in at.sidebar.radio[0].options:
-        if label not in builtin_labels:
+        if label not in sidebar_labels:
             continue
         t0 = time.perf_counter()
         at.sidebar.radio[0].set_value(label).run()
@@ -54,26 +59,23 @@ def run_demo_check() -> int:
                 failures.append(f"{label} / {detector}: {at.exception or [e.value for e in at.error]}")
                 break
 
-    # One inject on the default simulated path (Try it tab).
-    sim_label = BUILTIN["simulated"]["label"]
+    # One inject on the default simulated path (Try it tab). This is the live demo's
+    # before-and-after moment, so a missing button or a missing answer is a failure.
+    sim_label = str(BUILTIN["simulated"]["sidebar_label"])
     at.sidebar.radio[0].set_value(sim_label).run()
-    try:
-        # Tabs: Overview, Try it, ... — click Inject if the button exists after switching.
-        # AppTest exposes button widgets; set Try it controls if present.
-        if at.button:
-            t0 = time.perf_counter()
-            # Prefer the inject button by label when available.
-            inject_btn = next((b for b in at.button if "Inject" in str(b.label)), at.button[-1])
-            inject_btn.click().run()
-            print(f"  inject click: {time.perf_counter() - t0:.1f}s")
-            if at.exception:
-                failures.append(f"inject: exception {at.exception}")
-            if at.error:
-                failures.append(f"inject: error {[e.value for e in at.error]}")
+    inject_btn = next((b for b in at.button if b.label == INJECT_LABEL), None)
+    if inject_btn is None:
+        failures.append(f"inject: no {INJECT_LABEL!r} button on the Try it tab")
+    else:
+        t0 = time.perf_counter()
+        inject_btn.click().run()
+        print(f"  inject click: {time.perf_counter() - t0:.1f}s")
+        if at.exception or at.error:
+            failures.append(f"inject: {at.exception or [e.value for e in at.error]}")
         else:
-            print("  inject: no button widget found (skipped interaction; scored path still loaded)")
-    except Exception as exc:  # noqa: BLE001 — report, do not crash the checker
-        failures.append(f"inject interaction failed: {exc}")
+            shown = " ".join(str(m.value) for m in at.markdown)
+            if not any(answer in shown for answer in INJECT_ANSWERS):
+                failures.append("inject: the app showed no before/after answer after the click")
 
     warm_t0 = time.perf_counter()
     at.sidebar.radio[0].set_value(sim_label).run()
@@ -90,4 +92,4 @@ def run_demo_check() -> int:
     return 0
 
 
-__all__ = ["run_demo_check"]
+__all__ = ["INJECT_ANSWERS", "INJECT_LABEL", "run_demo_check"]

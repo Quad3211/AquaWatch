@@ -59,6 +59,18 @@ def test_incidents_are_typed_ranked_and_stable(simulated_scored):
     )
 
 
+def test_incident_reasons_are_in_plain_words(simulated_scored):
+    """The reason is read by people without water training: no jargon, no unit shorthand."""
+    incidents = build_incidents(
+        simulated_scored, prediction_col="fp_rule_pred", detector="Flow + pressure rule"
+    )
+    jargon = ("inflow", "usual", "legitimate", " h ", "index", "day type")
+    for inc in incidents:
+        assert inc.reason.endswith(".")
+        assert not any(word in inc.reason.lower() for word in jargon), inc.reason
+    assert any("more water than normal" in inc.reason for inc in incidents)
+
+
 def test_run_info_records_what_produced_results():
     run = RunInfo.create("simulated", "2026-07-31", "2026-09-28", get_settings().fingerprint())
     assert run.settings_fingerprint == get_settings().fingerprint()
