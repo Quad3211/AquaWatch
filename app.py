@@ -417,7 +417,7 @@ try:
         else:
             data_sha = file_sha256(path)
             fingerprint = cfg.fingerprint()
-            with st.spinner("Training live (run `aquawatch demo prepare` to speed up the demo)..."):
+            with st.spinner("Learning the normal pattern (first load only, about 20 seconds)..."):
                 scored, train_rows = _score_live(str(path), data_sha, cutoff, fingerprint)
             score_source = "live"
 
@@ -443,8 +443,12 @@ try:
             + ", so nothing trains live."
         )
     else:
-        why = f" ({stale_reason})" if choice != UPLOAD and stale_reason else ""
-        st.sidebar.info(f"Training live{why}. Run `aquawatch demo prepare` to speed up the demo.")
+        st.sidebar.caption(
+            ":material/model_training: Trained live on this server; later visits reuse it. "
+            "On your own computer, `aquawatch demo prepare` makes the first load instant."
+        )
+        if choice != UPLOAD and stale_reason:
+            st.sidebar.caption(f"Saved results not used: {stale_reason}.")
 except (ValueError, KeyError, FileNotFoundError, pd.errors.ParserError) as exc:
     st.error(f"Could not run AquaWatch on this data: {exc}")
     st.stop()

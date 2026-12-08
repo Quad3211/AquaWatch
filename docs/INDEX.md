@@ -21,6 +21,7 @@ Start here when you need to answer a question about the project. Prefer these fi
 | REST API, Docker stack | [API.md](API.md) |
 | Using a utility's own data (export format) | [REAL_DATA.md](REAL_DATA.md) |
 | How a shadow-mode pilot would run | [PILOT_RUNBOOK.md](PILOT_RUNBOOK.md) |
+| How to put the dashboard online (Streamlit Community Cloud; why not Vercel) | [DEPLOY.md](DEPLOY.md) |
 | Path to pilot (Phases A–E) | [BUILD_GUIDE.md](BUILD_GUIDE.md) |
 | Course gaps / process | [GUIDE_GAP_CHECKLIST.md](GUIDE_GAP_CHECKLIST.md), [STAGE0_SCOPE.md](STAGE0_SCOPE.md) |
 | Design decisions | [adr/](adr/) |
