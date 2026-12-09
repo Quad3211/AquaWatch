@@ -59,6 +59,11 @@ Invoke-RestMethod -Method Patch -Uri http://127.0.0.1:8000/incidents/<id> -Conte
 
 The store path comes from `[database] path`, `AQUAWATCH__DATABASE__PATH`, or `aquawatch serve --db`.
 
+**Shared API key (hosted mode).** If `AQUAWATCH_API_KEY` is set, every endpoint except `/` and
+`/health` answers 401 unless the request sends that value in the `X-API-Key` header (compared in
+constant time). Not set means no check, which is the local default. The dashboard's client sends the
+key when the same variable is set on its side. Hosting steps: [DEPLOY.md](DEPLOY.md).
+
 ## The dashboard's live view (D3)
 
 The app's **Live warnings** tab is the live view: it computes nothing itself and only shows what the API returns.
@@ -72,9 +77,10 @@ The address comes from `AQUAWATCH_API_URL` (default `http://127.0.0.1:8000`; doc
 
 ## Tests
 
-`tests/test_api_client.py` covers the dashboard client and the Live warnings tab (API down, and a warning acknowledged through the tab). `tests/test_api.py` covers every endpoint, including unknown ids, invalid values, a zone that stops reporting, and illegal workflow moves (which must change nothing).
+`tests/test_api_client.py` covers the dashboard client and the Live warnings tab (API down, and a warning acknowledged through the tab). `tests/test_api.py` covers every endpoint and the shared API key, including unknown ids, invalid values, a zone that stops reporting, and illegal workflow moves (which must change nothing).
 
 ## Not built (next steps)
 
-- **Authentication and roles** (build guide E4): required before any real use.
+- **Authentication and roles** (build guide E4): required before any real use. The shared API key
+  only keeps strangers out of a hosted demo; it does not say who made a change.
 - **Notifications** (D4): email/SMS digests with an alert budget.

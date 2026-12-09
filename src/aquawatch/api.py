@@ -15,21 +15,26 @@ What it never does: run detection (that is the scoring job's work), or write to,
 control or connect to any operational system. Its only writes are incident
 status changes in AquaWatch's own SQLite store.
 
-**No logins** (this is a student submission). Do not expose it beyond your own
-computer: ``aquawatch serve`` binds to 127.0.0.1, and docker-compose publishes
-it on 127.0.0.1 only. A real pilot must add authentication first (build guide E4).
+**No logins** (this is a student submission). Locally, ``aquawatch serve`` binds
+to 127.0.0.1 and docker-compose publishes it on 127.0.0.1 only. When it is hosted
+(docs/DEPLOY.md), set ``AQUAWATCH_API_KEY``: every endpoint except ``/`` and
+``/health`` then needs the header ``X-API-Key`` with that value. This is one shared
+key between the dashboard and the API, not per-person logins; a real pilot needs
+proper authentication (build guide E4).
 """
 
 from __future__ import annotations
 
+import hmac
 import math
+import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
 import pandas as pd
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from aquawatch.domain import IncidentStatus, Outcome
@@ -64,10 +69,34 @@ def get_db() -> Iterator[Database]:
 
 Db = Annotated[Database, Depends(get_db)]
 
+KEY_ENV_VAR = "AQUAWATCH_API_KEY"
+KEY_HEADER = "X-API-Key"
+# Open without a key, so a host's health check and a first visit still work.
+OPEN_PATHS = frozenset({"/", "/health"})
+
+
+def require_key(request: Request) -> None:
+    """Check the shared API key when ``AQUAWATCH_API_KEY`` is set (hosted mode).
+
+    Not set (local use): no check. Set: every path outside ``OPEN_PATHS`` needs the
+    ``X-API-Key`` header with that value, compared in constant time.
+    """
+    expected = os.environ.get(KEY_ENV_VAR, "")
+    if not expected or request.url.path in OPEN_PATHS:
+        return
+    given = request.headers.get(KEY_HEADER, "")
+    if not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(
+            status_code=401,
+            detail=f"Missing or wrong API key (send it in the {KEY_HEADER} header).",
+        )
+
+
 app = FastAPI(
     title="AquaWatch API",
     version="0.1.0",
     description=NOTICE + " Read-only analytics: never connects to or controls operational systems.",
+    dependencies=[Depends(require_key)],
 )
 
 

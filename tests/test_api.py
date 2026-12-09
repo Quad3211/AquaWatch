@@ -29,12 +29,14 @@ def store(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture()
 def client(store: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(api, "DB_PATH", store)
+    monkeypatch.delenv(api.KEY_ENV_VAR, raising=False)  # local mode: no key
     return TestClient(api.app)
 
 
 @pytest.fixture()
 def empty_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(api, "DB_PATH", tmp_path / "empty.db")
+    monkeypatch.delenv(api.KEY_ENV_VAR, raising=False)
     return TestClient(api.app)
 
 
@@ -131,3 +133,31 @@ def test_latest_run_and_data_quality(client: TestClient):
     run = client.get("/runs/latest").json()
     assert run["kind"] in {"ingest", "score"} and run["settings_fingerprint"]
     assert isinstance(client.get("/data-quality").json(), list)
+
+
+# --- Shared API key (hosted mode, docs/DEPLOY.md) ---------------------------------------
+
+
+def test_api_key_guards_everything_but_root_and_health(client: TestClient, monkeypatch):
+    monkeypatch.setenv(api.KEY_ENV_VAR, "test-key-not-secret")
+    assert client.get("/").status_code == 200
+    assert client.get("/health").status_code == 200
+    for path in ("/zones", "/incidents", "/data-quality", "/runs/latest"):
+        missing = client.get(path)
+        assert missing.status_code == 401, path
+        assert "API key" in missing.json()["detail"]
+        assert client.get(path, headers={api.KEY_HEADER: "wrong"}).status_code == 401, path
+        assert client.get(path, headers={api.KEY_HEADER: "test-key-not-secret"}).status_code == 200
+
+
+def test_api_key_blocks_workflow_changes_without_the_key(client: TestClient, monkeypatch):
+    incident_id = _first_incident(client)
+    monkeypatch.setenv(api.KEY_ENV_VAR, "test-key-not-secret")
+    blocked = client.patch(f"/incidents/{incident_id}", json={"status": "acknowledged"})
+    assert blocked.status_code == 401
+    assert (
+        client.get(f"/incidents/{incident_id}", headers={api.KEY_HEADER: "test-key-not-secret"}).json()[
+            "status"
+        ]
+        == "new"
+    )

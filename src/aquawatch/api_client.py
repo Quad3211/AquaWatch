@@ -2,6 +2,7 @@
 
 Standard library only (``urllib``), so the dashboard needs no extra install. The
 API address comes from ``AQUAWATCH_API_URL`` (default ``http://127.0.0.1:8000``).
+If ``AQUAWATCH_API_KEY`` is set (hosted API), it is sent in the ``X-API-Key`` header.
 
 Two kinds of failure are kept apart so the app can explain them plainly:
 
@@ -26,6 +27,7 @@ from aquawatch.domain import IncidentStatus
 
 DEFAULT_URL = "http://127.0.0.1:8000"
 URL_ENV_VAR = "AQUAWATCH_API_URL"
+KEY_ENV_VAR = "AQUAWATCH_API_KEY"
 TIMEOUT_SECONDS = 5.0
 
 # The one next step a crew can take from each status, and the button wording.
@@ -63,12 +65,11 @@ class ApiClient:
 
     def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         data = None if body is None else json.dumps(body).encode("utf-8")
-        request = urllib.request.Request(
-            self.url + path,
-            data=data,
-            method=method,
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
-        )
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        key = os.environ.get(KEY_ENV_VAR, "")
+        if key:
+            headers["X-API-Key"] = key
+        request = urllib.request.Request(self.url + path, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
                 return json.loads(response.read().decode("utf-8"))
