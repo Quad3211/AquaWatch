@@ -64,3 +64,25 @@ def test_unfitted_detector_fails_clearly_or_needs_no_fit(cls, features):
         detector.alarms(test_f)
     except RuntimeError as exc:
         assert "fit()" in str(exc)
+
+
+def test_neighbour_feature_is_mean_of_other_zones():
+    from aquawatch.model import add_neighbour_features
+
+    frame = pd.DataFrame(
+        {
+            "timestamp": [1, 1, 1],
+            "zone": ["A", "B", "C"],
+            "flow_rel_dev": [1.0, 3.0, 5.0],
+        }
+    )
+    add_neighbour_features(frame)
+    assert list(frame["neighbour_flow_rel_dev"]) == [4.0, 3.0, 2.0]
+    alone = pd.DataFrame({"timestamp": [1, 2], "zone": ["A", "A"], "flow_rel_dev": [1.0, 2.0]})
+    add_neighbour_features(alone)
+    assert list(alone["neighbour_flow_rel_dev"]) == [0.0, 0.0]
+
+
+def test_isolation_forest_neighbours_in_registry():
+    assert "Isolation Forest + neighbours" in METHODS
+    assert METHODS["Isolation Forest + neighbours"] == "ai_neighbour_pred"

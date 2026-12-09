@@ -12,7 +12,14 @@ import pandas as pd
 import pytest
 
 from aquawatch import config
-from aquawatch.baseline import predict_cusum, predict_flow_pressure_rule, predict_night_flow
+from aquawatch.baseline import (
+    cusum_arl0_hours,
+    cusum_statistic,
+    night_flow_scores,
+    predict_cusum,
+    predict_flow_pressure_rule,
+    predict_night_flow,
+)
 from aquawatch.data_loader import chronological_split, load_sensor_csv
 from aquawatch.metrics import RANDOM_NAME, compare_methods
 from aquawatch.pipeline import score_all_methods
@@ -69,6 +76,40 @@ def test_night_flow_flags_raised_nights_only():
     assert flagged_hours == set(get_settings().night_flow.hours)
     assert (leak.loc[alarms == 1, "timestamp"].dt.normalize() == pd.Timestamp("2026-01-28")).all()
     assert predict_night_flow(history, test).sum() == 0
+
+
+def test_night_flow_lag_keeps_spike_out_of_near_term_baseline():
+    """A one-night spike must not enter the baseline of nights still inside the lag."""
+    history = _hourly(40, start="2026-01-01")
+    test = _hourly(20, start="2026-02-10")
+    spike_day = pd.Timestamp("2026-02-12")
+    leak = test.copy()
+    leak.loc[leak["timestamp"].dt.normalize() == spike_day, "flow_index"] += 30
+    # Score with lag=7: a night 2 days after the spike still uses baseline ending before the spike.
+    scores = night_flow_scores(history, leak, baseline_lag_nights=7, lookback_nights=14)
+    after = leak["timestamp"].dt.normalize() == spike_day + pd.Timedelta(days=2)
+    night_hrs = set(get_settings().night_flow.hours)
+    after_night = after & leak["timestamp"].dt.hour.isin(night_hrs)
+    # Without lag the poisoned baseline would lower the score; with lag, quiet nights stay near 0.
+    assert float(scores.loc[after_night].abs().max()) < 0.5
+
+
+def test_cusum_holds_statistic_on_supply_mask():
+    train, test = _hourly(14), _hourly(3, start="2026-01-19")
+    test = test.assign(supply_off=False, refill=False)
+    # Large positive z for one hour that is marked refill: S must not move.
+    hour0 = test.index[0]
+    test.loc[hour0, "flow_rel_dev"] = 5.0
+    test.loc[hour0, "refill"] = True
+    held = cusum_statistic(train.assign(supply_off=False, refill=False), test, hold_on_supply_mask=True)
+    assert held.iloc[0] == 0.0
+    moved = cusum_statistic(train, test.assign(refill=False), hold_on_supply_mask=True)
+    assert moved.iloc[0] > 0.0
+
+
+def test_cusum_arl0_is_finite_and_long():
+    arl = cusum_arl0_hours(n_runs=200, max_hours=20_000)
+    assert np.isfinite(arl) and arl > 100
 
 
 @pytest.fixture(scope="module")

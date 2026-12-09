@@ -10,6 +10,8 @@
       "Shell(aquawatch:sizing analyse*)",
       "Shell(aquawatch:train*)",
       "Shell(aquawatch:evaluate*)",
+      "Shell(aquawatch:config*)",
+      "Shell(aquawatch:status*)",
       "Shell(git:status*)",
       "Shell(git:diff*)",
       "Shell(git:log*)",
@@ -20,7 +22,12 @@
       "Write(docs/**)",
       "Write(README.md)",
       "Write(data/AquaWatch_Data_Notes.md)",
-      "Write(data/simulated/DATASHEET.md)"
+      "Write(data/simulated/DATASHEET.md)",
+      "Write(services/**)",
+      "Write(Dockerfile)",
+      "Write(docker-compose.yml)",
+      "Write(.dockerignore)",
+      "Write(src/aquawatch/migrations/**)"
     ],
     "deny": [
       "Read(.env)",
@@ -55,7 +62,8 @@
       "Shell(curl)",
       "Shell(wget)",
       "Shell(Invoke-WebRequest)",
-      "WebFetch(*)"
+      "WebFetch(*)",
+      "Write(data/*.db)"
     ]
   }
 }

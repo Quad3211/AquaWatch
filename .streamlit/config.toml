@@ -1,0 +1,44 @@
+# AquaWatch look and feel: a dark "control room" dashboard with water blues and cyans,
+# high contrast so it reads on a projector. One locked dark look (no light/dark toggle).
+# Fonts are the built-in sans-serif so the demo works offline (no Google Fonts).
+# Colours are AquaWatch's own; they are not NWC branding.
+
+[browser]
+gatherUsageStats = false # the demo must not call out to the internet
+
+[theme]
+base = "dark"
+font = "sans-serif"
+baseFontSize = 16
+baseRadius = "0.9rem"
+buttonRadius = "0.7rem"
+showWidgetBorder = true
+showSidebarBorder = true
+metricValueFontSize = "2.1rem"
+metricValueFontWeight = 700
+headingFontWeights = [700, 650, 650, 600, 600, 600]
+primaryColor = "#3B82F6"            # water blue (white button text passes AA)
+linkColor = "#60A5FA"
+backgroundColor = "#0A1220"         # deep navy page
+secondaryBackgroundColor = "#111B2E"  # cards, inputs
+textColor = "#E6EDF7"
+borderColor = "#1F2C44"
+blueColor = "#3B82F6"
+greenColor = "#34D399"
+orangeColor = "#FBBF24"
+redColor = "#F87171"
+violetColor = "#8B5CF6"
+dataframeHeaderBackgroundColor = "#152238"
+dataframeHeaderTextColor = "#C9D6E8"
+chartCategoricalColors = ["#3B82F6", "#22D3EE", "#8B5CF6", "#34D399", "#FBBF24", "#F87171", "#94A3B8"]
+chartSequentialColors = ["#0B1B33", "#0E2A4F", "#12396B", "#174A88", "#1D5CA6", "#2A6FC4", "#3B82F6", "#5B9BF8", "#86B7FA", "#B8D5FC"]
+
+[theme.sidebar]
+backgroundColor = "#0D1626"
+secondaryBackgroundColor = "#111B2E"
+textColor = "#E6EDF7"
+borderColor = "#1F2C44"
+primaryColor = "#3B82F6"
+linkColor = "#60A5FA"
+paddingTop = "1rem"
+paddingBottom = "1.25rem"

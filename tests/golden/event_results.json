@@ -21,6 +21,20 @@
       "false_episodes": 9,
       "repeat_episodes": 0
     },
+    "Isolation Forest + neighbours": {
+      "alarm_episodes": 28,
+      "events_detected": 3,
+      "events_total": 3,
+      "false_episodes": 12,
+      "repeat_episodes": 0
+    },
+    "Isolation Forest + persistence": {
+      "alarm_episodes": 9,
+      "events_detected": 3,
+      "events_total": 3,
+      "false_episodes": 6,
+      "repeat_episodes": 0
+    },
     "Night flow (MNF)": {
       "alarm_episodes": 0,
       "events_detected": 0,
@@ -40,6 +54,78 @@
       "events_detected": 3,
       "events_total": 3,
       "false_episodes": 3,
+      "repeat_episodes": 0
+    },
+    "Vote (k of 4)": {
+      "alarm_episodes": 12,
+      "events_detected": 3,
+      "events_total": 3,
+      "false_episodes": 9,
+      "repeat_episodes": 0
+    }
+  },
+  "intermittent": {
+    "CUSUM on flow": {
+      "alarm_episodes": 36,
+      "events_detected": 20,
+      "events_total": 20,
+      "false_episodes": 13,
+      "repeat_episodes": 0
+    },
+    "Flow + pressure rule": {
+      "alarm_episodes": 79,
+      "events_detected": 19,
+      "events_total": 20,
+      "false_episodes": 7,
+      "repeat_episodes": 0
+    },
+    "Isolation Forest": {
+      "alarm_episodes": 62,
+      "events_detected": 13,
+      "events_total": 20,
+      "false_episodes": 22,
+      "repeat_episodes": 0
+    },
+    "Isolation Forest + neighbours": {
+      "alarm_episodes": 89,
+      "events_detected": 14,
+      "events_total": 20,
+      "false_episodes": 38,
+      "repeat_episodes": 0
+    },
+    "Isolation Forest + persistence": {
+      "alarm_episodes": 18,
+      "events_detected": 9,
+      "events_total": 20,
+      "false_episodes": 3,
+      "repeat_episodes": 0
+    },
+    "Night flow (MNF)": {
+      "alarm_episodes": 28,
+      "events_detected": 13,
+      "events_total": 20,
+      "false_episodes": 1,
+      "repeat_episodes": 0
+    },
+    "Random alarms (same budget as AI)": {
+      "alarm_episodes": 62,
+      "events_detected": 10,
+      "events_total": 20,
+      "false_episodes": 48,
+      "repeat_episodes": 0
+    },
+    "Simple flow rule": {
+      "alarm_episodes": 49,
+      "events_detected": 15,
+      "events_total": 20,
+      "false_episodes": 0,
+      "repeat_episodes": 0
+    },
+    "Vote (k of 4)": {
+      "alarm_episodes": 28,
+      "events_detected": 19,
+      "events_total": 20,
+      "false_episodes": 6,
       "repeat_episodes": 0
     }
   },
@@ -65,11 +151,25 @@
       "false_episodes": 39,
       "repeat_episodes": 0
     },
-    "Night flow (MNF)": {
-      "alarm_episodes": 44,
-      "events_detected": 18,
+    "Isolation Forest + neighbours": {
+      "alarm_episodes": 101,
+      "events_detected": 13,
+      "events_total": 21,
+      "false_episodes": 24,
+      "repeat_episodes": 0
+    },
+    "Isolation Forest + persistence": {
+      "alarm_episodes": 41,
+      "events_detected": 10,
       "events_total": 21,
       "false_episodes": 0,
+      "repeat_episodes": 0
+    },
+    "Night flow (MNF)": {
+      "alarm_episodes": 50,
+      "events_detected": 21,
+      "events_total": 21,
+      "false_episodes": 2,
       "repeat_episodes": 0
     },
     "Random alarms (same budget as AI)": {
@@ -84,6 +184,13 @@
       "events_detected": 10,
       "events_total": 21,
       "false_episodes": 0,
+      "repeat_episodes": 0
+    },
+    "Vote (k of 4)": {
+      "alarm_episodes": 46,
+      "events_detected": 21,
+      "events_total": 21,
+      "false_episodes": 22,
       "repeat_episodes": 0
     }
   }

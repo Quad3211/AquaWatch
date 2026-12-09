@@ -31,7 +31,7 @@ from aquawatch.config import PROJECT_ROOT
 
 DEFAULT_CONFIG = PROJECT_ROOT / "configs" / "default.toml"
 ENV_PREFIX = "AQUAWATCH__"
-PROFILE_CHOICES = ("hour", "day_type", "hour_of_week", "rolling")
+PROFILE_CHOICES = ("hour", "day_type", "hour_of_week", "rolling", "forecast")
 
 
 class SettingsError(ValueError):
@@ -81,6 +81,8 @@ class RuleSettings:
 class NightFlowSettings:
     hours: tuple[int, ...] = (2, 3, 4)
     lookback_nights: int = 14
+    baseline_lag_nights: int = 7
+    min_baseline_nights: int = 5
     k_mad: float = 3.0
     min_rise: float = 0.05
 
@@ -91,6 +93,8 @@ class NightFlowSettings:
             "night_flow.hours must be hours of the day (0-23)",
         )
         _check(self.lookback_nights >= 3, "night_flow.lookback_nights must be at least 3")
+        _check(self.baseline_lag_nights >= 0, "night_flow.baseline_lag_nights must be >= 0")
+        _check(self.min_baseline_nights >= 3, "night_flow.min_baseline_nights must be at least 3")
         _check(self.k_mad >= 0 and self.min_rise >= 0, "night_flow thresholds must be non-negative")
 
 
@@ -98,6 +102,7 @@ class NightFlowSettings:
 class CusumSettings:
     k: float = 0.5
     h: float = 8.0
+    hold_on_supply_mask: bool = True
 
     def __post_init__(self) -> None:
         _check(self.k >= 0 and self.h > 0, "cusum.k must be >= 0 and cusum.h > 0")
@@ -109,6 +114,63 @@ class SensorHealthSettings:
 
     def __post_init__(self) -> None:
         _check(self.flatline_hours >= 3, "sensor_health.flatline_hours must be at least 3")
+
+
+@dataclass(frozen=True)
+class DatabaseSettings:
+    path: str = "data/aquawatch.db"
+
+
+@dataclass(frozen=True)
+class ApiSettings:
+    """The read-only REST API (``aquawatch serve``). Does not change any results."""
+
+    stale_after_hours: int = 3  # /health calls a zone stale this many hours behind the newest zone
+    max_readings: int = 20_000  # most rows one /zones/{zone}/readings call returns
+
+    def __post_init__(self) -> None:
+        _check(self.stale_after_hours >= 1, "api.stale_after_hours must be at least 1")
+        _check(self.max_readings >= 24, "api.max_readings must be at least 24")
+
+
+@dataclass(frozen=True)
+class ScoringSettings:
+    detector: str = "Vote (k of 4)"
+    training_days: int = 56
+    min_training_days: int = 28
+    incident_lookback_days: int = 7
+
+    def __post_init__(self) -> None:
+        _check(
+            7 <= self.min_training_days <= self.training_days,
+            "scoring needs 7 <= min_training_days <= training_days",
+        )
+        _check(self.incident_lookback_days >= 1, "scoring.incident_lookback_days must be at least 1")
+
+
+@dataclass(frozen=True)
+class VotingSettings:
+    k: int = 2
+    window_hours: int = 24
+
+    def __post_init__(self) -> None:
+        _check(1 <= self.k <= 4, "voting.k must be between 1 and 4 (there are 4 voters)")
+        _check(self.window_hours >= 1, "voting.window_hours must be at least 1")
+
+
+@dataclass(frozen=True)
+class SupplySettings:
+    off_flow_fraction: float = 0.05
+    min_off_hours: int = 2
+    max_off_hours: int = 24
+    refill_hours: int = 4
+
+    def __post_init__(self) -> None:
+        _check(0 < self.off_flow_fraction < 0.5, "supply.off_flow_fraction must be between 0 and 0.5")
+        _check(
+            1 <= self.min_off_hours <= self.max_off_hours, "supply needs 1 <= min_off_hours <= max_off_hours"
+        )
+        _check(self.refill_hours >= 0, "supply.refill_hours must be >= 0")
 
 
 @dataclass(frozen=True)
@@ -162,16 +224,21 @@ class Settings:
     cusum: CusumSettings = field(default_factory=CusumSettings)
     sensor_health: SensorHealthSettings = field(default_factory=SensorHealthSettings)
     walk_forward: WalkForwardSettings = field(default_factory=WalkForwardSettings)
+    supply: SupplySettings = field(default_factory=SupplySettings)
+    voting: VotingSettings = field(default_factory=VotingSettings)
+    database: DatabaseSettings = field(default_factory=DatabaseSettings)
+    scoring: ScoringSettings = field(default_factory=ScoringSettings)
     datasets: dict[str, DatasetSettings] = field(default_factory=dict)
     app: AppSettings = field(default_factory=AppSettings)
+    api: ApiSettings = field(default_factory=ApiSettings)
 
     def dataset(self, name: str) -> DatasetSettings:
         _check(name in self.datasets, f"No [datasets.{name}] section in the settings")
         return self.datasets[name]
 
     def fingerprint(self) -> str:
-        """Short hash of every setting that can change results (the app section is excluded)."""
-        payload = {k: v for k, v in asdict(self).items() if k != "app"}
+        """Short hash of every setting that can change results (app, database and api are excluded)."""
+        payload = {k: v for k, v in asdict(self).items() if k not in ("app", "database", "api")}
         canonical = json.dumps(payload, sort_keys=True, default=str)
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
@@ -184,7 +251,12 @@ SECTIONS = {
     "cusum": CusumSettings,
     "sensor_health": SensorHealthSettings,
     "walk_forward": WalkForwardSettings,
+    "supply": SupplySettings,
+    "voting": VotingSettings,
+    "database": DatabaseSettings,
+    "scoring": ScoringSettings,
     "app": AppSettings,
+    "api": ApiSettings,
 }
 
 

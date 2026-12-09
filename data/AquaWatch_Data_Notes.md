@@ -51,6 +51,8 @@ How to read this:
 
 These results do **not** show real-world effectiveness, leak-location accuracy, or real water savings.
 
+For the 120-day WNTR simulation (preferred for method comparison), see `data/simulated/DATASHEET.md`. After the lagged night-flow baseline and CUSUM supply-hold changes, that table reports night flow 21/21 and CUSUM 21/21 on the held-out window (with alarm density beside false alarms per zone-week). An experimental **Isolation Forest + neighbours** (mean other-zone flow deviation) scores 13/21 at 0.6 false alarms per zone-week on the same split — not enough to change the default detector. Golden snapshot: `tests/golden/event_results.json`.
+
 ## Assumptions and limitations
 1. Flow and pressure are represented as relative indices to avoid pretending that the values are actual NWC operating units or thresholds.
 2. The five zones are fictional.

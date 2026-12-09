@@ -139,6 +139,12 @@ def select_typical_rows(features: pd.DataFrame, z_cutoff: float | None = None) -
         robust_z = 0.6745 * (features[col] - median) / mad.replace(0, float("nan"))
         keep &= robust_z.abs().fillna(0) <= cutoff
         keep &= features[col].notna()  # rows with an unknown deviation are never "typical"
+    if "network_supply_event" in features.columns:
+        # Hours when some zone on the shared network is cut off or refilling shift
+        # pressure everywhere. They are normal operation, not leaks, so keep them
+        # even though they look unusual; otherwise the model never learns them.
+        complete = features[FEATURE_COLS].notna().all(axis=1)
+        keep |= features["network_supply_event"].astype(bool) & complete
     typical = features[keep]
     if typical.empty:
         raise DataError("Robust filter removed every training row; check the data.")
@@ -159,21 +165,71 @@ def add_deviations(frame: pd.DataFrame, profile: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+PERSISTENCE_COLS = ["flow_dev_6h", "flow_dev_24h"]
+NEIGHBOUR_COLS = ["neighbour_flow_rel_dev"]
+
+
+def add_neighbour_features(*frames: pd.DataFrame) -> None:
+    """Mean flow deviation of *other* zones at the same timestamp (label-free).
+
+    Shared-network pressure/flow effects show up as neighbours moving together.
+    Computed per frame in place; needs ``timestamp``, ``zone``, ``flow_rel_dev``.
+    """
+    for frame in frames:
+        if frame.empty or "flow_rel_dev" not in frame.columns:
+            for col in NEIGHBOUR_COLS:
+                if col not in frame.columns:
+                    frame[col] = pd.NA
+            continue
+        totals = frame.groupby("timestamp", sort=False)["flow_rel_dev"].transform("sum")
+        counts = frame.groupby("timestamp", sort=False)["flow_rel_dev"].transform("count")
+        # Exclude this zone: (sum - self) / (n - 1). Alone at an hour → 0 (no peers).
+        other_n = counts - 1
+        neighbour = (totals - frame["flow_rel_dev"]) / other_n.where(other_n > 0)
+        frame["neighbour_flow_rel_dev"] = neighbour.where(other_n > 0, 0.0)
+
+
+def add_persistence_features(history: pd.DataFrame, frame: pd.DataFrame) -> None:
+    """Add 6-hour and 24-hour trailing means of the flow deviation, in place.
+
+    A leak is a lasting shift; one unusual hour is often noise. These features
+    let a detector see how long flow has been high. Computed over history and
+    frame together (past values only) so the first test hours have a full
+    window; blank (masked) hours are skipped.
+    """
+    both = pd.concat(
+        [history[["zone", "timestamp", "flow_rel_dev"]], frame[["zone", "timestamp", "flow_rel_dev"]]],
+        keys=["history", "frame"],
+    ).reset_index(level=0, names="_part")
+    both = both.reset_index(names="_row").sort_values(["zone", "timestamp"])
+    grouped = both.groupby("zone")["flow_rel_dev"]
+    both["flow_dev_6h"] = grouped.transform(lambda s: s.rolling(6, min_periods=3).mean())
+    both["flow_dev_24h"] = grouped.transform(lambda s: s.rolling(24, min_periods=6).mean())
+    for part, target in (("history", history), ("frame", frame)):
+        values = both[both["_part"] == part].set_index("_row")
+        for col in PERSISTENCE_COLS:
+            target[col] = values[col].reindex(target.index)
+
+
 def train_isolation_forest(
     train_features: pd.DataFrame,
     *,
     n_estimators: int | None = None,
     contamination: float | None = None,
     random_state: int | None = None,
+    features: list[str] | tuple[str, ...] | None = None,
 ) -> IsolationForest:
-    """Fit Isolation Forest on normal deviation features only (no labels)."""
+    """Fit Isolation Forest on normal deviation features only (no labels).
+
+    ``features`` defaults to flow and pressure deviation (``FEATURE_COLS``).
+    """
     cfg = get_settings().isolation_forest
     model = IsolationForest(
         n_estimators=n_estimators if n_estimators is not None else cfg.n_estimators,
         contamination=contamination if contamination is not None else cfg.contamination,
         random_state=random_state if random_state is not None else cfg.random_state,
     )
-    model.fit(train_features[FEATURE_COLS])
+    model.fit(train_features[list(features or FEATURE_COLS)])
     return model
 
 

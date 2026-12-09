@@ -55,6 +55,18 @@ def test_training_never_reads_labels(split):
     pd.testing.assert_series_equal(with_labels["ai_pred"], without_labels["ai_pred"])
 
 
+def test_fit_then_score_matches_score_all_methods(split):
+    """fit_detectors + score_with must match the one-shot score_all_methods path."""
+    from aquawatch.pipeline import fit_detectors, score_all_methods, score_with
+
+    train, test = split
+    one_shot = score_all_methods(train, test)
+    fitted = fit_detectors(train, test)
+    two_step = score_with(fitted, test)
+    assert list(two_step.columns) == list(one_shot.columns)
+    pd.testing.assert_frame_equal(two_step, one_shot, check_exact=False, rtol=1e-12)
+
+
 def test_event_level_quality_gates(scored):
     """Regression gates on the 14-day demo CSV: both detectors catch most of its
     3 held-out events.
@@ -80,6 +92,27 @@ def test_alarm_episodes_merge_consecutive_hours():
     frame = pd.DataFrame({"zone": "Zone 01", "timestamp": ts, "pred": [1, 1, 1]})
     episodes = alarm_episodes(frame, "pred")
     assert list(episodes["hours"]) == [2, 1]
+
+
+def test_event_scores_with_alarms_but_no_leak_labels():
+    """Unlabelled packs (e.g. Halifax): every episode is a false alarm, 0 events."""
+    from aquawatch.metrics import event_scores
+
+    ts = pd.date_range("2016-01-01", periods=48, freq="h")
+    frame = pd.DataFrame(
+        {
+            "zone": "Halifax_DMA1",
+            "timestamp": ts,
+            "simulated_leak_label": 0,
+            "simulated_event_id": "",
+            "pred": [0] * 20 + [1, 1, 1] + [0] * 25,
+        }
+    )
+    stats = event_scores(frame, "pred")
+    assert stats["events_total"] == 0
+    assert stats["events_detected"] == 0
+    assert stats["false_episodes"] == 1
+    assert stats["false_alarms_per_zone_week"] > 0
 
 
 def test_proportion_ci_is_wide_for_small_samples():
@@ -194,13 +227,14 @@ def test_app_runs_for_every_dataset_and_detector():
     from aquawatch.metrics import METHODS
 
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300).run()
-    for dataset in at.sidebar.radio[0].options[:2]:  # the two built-in datasets
+    for dataset in at.sidebar.radio[0].options[:3]:  # the three built-in datasets
         at.sidebar.radio[0].set_value(dataset).run()
         for detector in METHODS:
             at.sidebar.selectbox[0].set_value(detector).run()
             assert not at.exception, (dataset, detector)
             assert not at.error, (dataset, detector, [e.value for e in at.error])
-            assert len(at.metric) == 4
+            # At-a-glance shows 4 metrics; Insights NRW expander adds more on the same page.
+            assert len(at.metric) >= 4
 
 
 def test_uploaded_csv_and_default_cutoff():

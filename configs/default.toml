@@ -11,7 +11,8 @@
 [profile]
 # How expected flow is looked up: "hour" (zone x hour of day), "day_type"
 # (zone x weekday/weekend x hour), "hour_of_week" (zone x day of week x hour)
-# or "rolling" (median of the previous rolling_days days, updated over time).
+# "rolling" (median of the previous rolling_days days, updated over time) or
+# "forecast" (learned gradient-boosting forecast of normal; see docs/FORECAST.md).
 by = "day_type"
 rolling_days = 28
 
@@ -30,18 +31,62 @@ fp_pressure_z = 1.0       # ...and pressure this many robust SDs low, together
 
 [night_flow]
 hours = [2, 3, 4]         # minimum night flow window (local time)
-lookback_nights = 14      # baseline = median of the previous nights
+lookback_nights = 14      # length of the baseline window (nights)
+# Baseline uses nights in [t - lag - lookback, t - lag) so a new leak cannot
+# enter its own baseline (nightflow-style lag). Fixed in advance; not tuned on test.
+baseline_lag_nights = 7
+min_baseline_nights = 5   # need at least this many nights in the window; else keep last good
 k_mad = 3.0               # flag nights this many robust SDs above the baseline...
 min_rise = 0.05           # ...and at least this much higher (fraction)
 
 [cusum]
 k = 0.5                   # allowance (robust SDs per hour)
 h = 8.0                   # alarm level (robust SDs)
+# When supply_off/refill columns are present, hold S unchanged on those hours
+# (refill surges must not drive the CUSUM). Fixed in advance; not tuned on test.
+hold_on_supply_mask = true
 
 [sensor_health]
 # Readings are treated as a sensor fault (not a leak) when a zone's flow has not
 # changed at all for this many consecutive hours, or has no usable expected flow.
 flatline_hours = 6
+
+[database]
+# The operational store (aquawatch ingest / score). Relative paths are from the repo root.
+path = "data/aquawatch.db"
+
+[api]
+# Read-only REST API (`aquawatch serve`, docs/API.md). Does not change any results.
+stale_after_hours = 3     # /health flags a zone this many hours behind the newest zone
+max_readings = 20000      # most rows one readings request returns
+
+[scoring]
+# `aquawatch score`: fit on up to training_days of history before the new hours
+# (at least min_training_days), score only hours not scored yet, and rebuild
+# incidents over the last incident_lookback_days so ongoing ones are extended.
+detector = "Vote (k of 4)"
+training_days = 56
+min_training_days = 28
+incident_lookback_days = 7
+
+[voting]
+# "Vote (k of 4)" detector: alarm when at least k of the flow + pressure rule,
+# night flow, CUSUM and Isolation Forest alarmed for the zone within the last
+# window_hours, and at least one of them is alarming now.
+k = 2
+window_hours = 24
+
+[supply]
+# Intermittent supply (aquawatch.supply). Supply is taken as off from a `supply_on`
+# column when the data has one, otherwise inferred: flow at or below
+# off_flow_fraction x the zone's typical flow for min_off_hours..max_off_hours
+# consecutive hours (longer zero runs are treated as a dead meter). The off hours
+# and the first refill_hours after supply returns are left out of the baseline
+# and training and never raise a leak alarm.
+off_flow_fraction = 0.05
+min_off_hours = 2
+max_off_hours = 24
+refill_hours = 4
 
 [walk_forward]
 # `aquawatch evaluate --protocol walk-forward`: train on everything before each
@@ -60,11 +105,25 @@ cutoff = "2026-11-11"
 [datasets.simulated]
 cutoff = "2026-07-31"     # 60 days to learn from, 60 days held out
 
+[datasets.intermittent]
+cutoff = "2026-07-31"     # same network and split as `simulated`, zones 04-05 on lock-offs
+
 [datasets.battledim]
 cutoff = "2019-01-01"     # train on 2018, test on 2019, as in the competition
 # Leaks there run for months, so an alarm only "detects" a leak if it starts
 # within this many hours of the leak; later alarms on it are repeats.
 detect_within_hours = 168
+
+# LeakDB Hanoi demo pack (after `aquawatch leakdb prepare`, scenarios are
+# concatenated from 2017-01-01). Midpoint cutoff; prepare prints the exact mid date.
+[datasets.leakdb]
+cutoff = "2017-07-01"
+detect_within_hours = 168
+
+# Halifax DMA1 (4TU) after `aquawatch halifax prepare`. Train 2015, hold out 2016.
+# No leak labels — evaluate reports alarm density only.
+[datasets.halifax]
+cutoff = "2016-01-01"
 
 [app]
 incident_merge_hours = 12 # alarms in a zone closer than this are one incident

@@ -28,7 +28,13 @@ import pandas as pd
 from sklearn.ensemble import IsolationForest
 
 from aquawatch.baseline import _robust_z, cusum_statistic, night_flow_scores, robust_scales
-from aquawatch.model import FEATURE_COLS, select_typical_rows, train_isolation_forest
+from aquawatch.model import (
+    FEATURE_COLS,
+    NEIGHBOUR_COLS,
+    PERSISTENCE_COLS,
+    select_typical_rows,
+    train_isolation_forest,
+)
 from aquawatch.settings import get_settings
 
 LABEL_COLUMNS = ("simulated_leak_label", "simulated_event_id")
@@ -176,6 +182,7 @@ class IsolationForestDetector(_ThresholdDetector):
 
     name: ClassVar[str] = "Isolation Forest"
     column: ClassVar[str] = "ai_pred"
+    features: ClassVar[tuple[str, ...]] = tuple(FEATURE_COLS)
     model: IsolationForest | None = field(default=None, repr=False)
 
     @property
@@ -183,18 +190,89 @@ class IsolationForestDetector(_ThresholdDetector):
         return 0.0  # sklearn flags an outlier when decision_function < 0
 
     def fit(self, history: pd.DataFrame) -> IsolationForestDetector:
-        self.model = train_isolation_forest(select_typical_rows(_unlabelled(history)))
+        typical = select_typical_rows(_unlabelled(history))
+        typical = typical[typical[list(self.features)].notna().all(axis=1)]
+        self.model = train_isolation_forest(typical, features=self.features)
         return self
 
     def score(self, frame: pd.DataFrame) -> pd.Series:
         if self.model is None:
             raise RuntimeError("fit() first")
-        features = frame[FEATURE_COLS]
+        features = frame[list(self.features)]
         complete = features.notna().all(axis=1)
         scores = pd.Series(np.nan, index=frame.index, dtype=float)  # unknown where features are missing
         if complete.any():
             scores[complete] = -self.model.decision_function(features[complete])
         return scores
+
+
+@dataclass
+class IsolationForestPersistence(IsolationForestDetector):
+    """Isolation Forest that also sees how long flow has been high (6 h and 24 h means)."""
+
+    name: ClassVar[str] = "Isolation Forest + persistence"
+    column: ClassVar[str] = "ai_persist_pred"
+    features: ClassVar[tuple[str, ...]] = (*FEATURE_COLS, *PERSISTENCE_COLS)
+
+
+@dataclass
+class IsolationForestFlowOnly(IsolationForestDetector):
+    """Isolation Forest on flow deviation alone. Used only in the ablation study."""
+
+    name: ClassVar[str] = "Isolation Forest (flow only)"
+    column: ClassVar[str] = "ai_flow_pred"
+    features: ClassVar[tuple[str, ...]] = ("flow_rel_dev",)
+
+
+@dataclass
+class IsolationForestNeighbours(IsolationForestDetector):
+    """Isolation Forest that also sees mean flow deviation of other zones (same hour)."""
+
+    name: ClassVar[str] = "Isolation Forest + neighbours"
+    column: ClassVar[str] = "ai_neighbour_pred"
+    features: ClassVar[tuple[str, ...]] = (*FEATURE_COLS, *NEIGHBOUR_COLS)
+
+
+@dataclass
+class Vote(_ThresholdDetector):
+    """Alarm when at least ``[voting] k`` of the core detectors agree.
+
+    A detector "agrees" if it alarmed for the zone within the trailing
+    ``[voting] window_hours``. The vote only fires on an hour when at least one
+    of them is alarming, so an old alarm cannot trigger it alone. Agreement
+    between methods that look at different evidence (flow and pressure, night
+    flow, accumulated deviation, learned patterns) should cut false alarms.
+    """
+
+    name: ClassVar[str] = "Vote (k of 4)"
+    column: ClassVar[str] = "vote_pred"
+    members: list[_ThresholdDetector] = field(default_factory=list, repr=False)
+
+    @property
+    def threshold(self) -> float:
+        return get_settings().voting.k - 0.5  # score = number agreeing; alarm when >= k
+
+    def fit(self, history: pd.DataFrame) -> Vote:
+        self.members = [FlowPressureRule(), NightFlow(), Cusum(), IsolationForestDetector()]
+        for member in self.members:
+            member.fit(history)
+        return self
+
+    def score(self, frame: pd.DataFrame) -> pd.Series:
+        if not self.members:
+            raise RuntimeError("fit() first")
+        window = get_settings().voting.window_hours
+        ordered = frame.sort_values(["zone", "timestamp"])
+        agreeing = pd.Series(0, index=ordered.index)
+        current = pd.Series(False, index=ordered.index)
+        for member in self.members:
+            alarms = member.alarms(frame).reindex(ordered.index).fillna(0).astype(int)
+            recent = alarms.groupby(ordered["zone"]).transform(
+                lambda a: a.rolling(window, min_periods=1).max()
+            )
+            agreeing += recent.astype(int)
+            current |= alarms.astype(bool)
+        return agreeing.where(current, 0).astype(float).reindex(frame.index)
 
 
 # Order = display order in tables and the app.
@@ -204,6 +282,9 @@ REGISTRY: tuple[type[_ThresholdDetector], ...] = (
     NightFlow,
     Cusum,
     IsolationForestDetector,
+    IsolationForestPersistence,
+    IsolationForestNeighbours,
+    Vote,
 )
 
 # Display name -> prediction column.

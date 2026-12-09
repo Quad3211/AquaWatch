@@ -14,8 +14,10 @@ Every step lists **why**, **what to do**, **where**, and **done when**. Do the s
 | Phase | Status | Notes |
 |---|---|---|
 | A: Foundation | **Done** (branch `phase-a/foundation`) | Done in the order A2, A1, A3, A4, A5, A6, so the golden test existed before the first refactor. A1: `app.py` stays at the repo root; there is no `apps/` folder yet. A3: settings use the standard library (TOML + dataclasses) instead of `pydantic-settings` ([ADR 0001](adr/0001-settings-format.md)). A5: detectors live in one module, `src/aquawatch/detectors.py`, not a `detection/detectors/` package. |
-| B: Detection quality | B1 **done** (branch `phase-b/walk-forward`); B2–B4 next | B1: `aquawatch evaluate --protocol walk-forward`, with thresholds tuned to an alarm budget **without labels** instead of on labelled validation data ([ADR 0002](adr/0002-label-free-threshold-tuning.md)), so it works on real data too. |
-| C–E | Not started | |
+| B: Detection quality | B1 **done** (branch `phase-b/walk-forward`); B2 **done** (branch `phase-b/intermittent-supply`); B3 and B4 **done** (branch `phase-b/features-and-voting`) | B1: `aquawatch evaluate --protocol walk-forward`, with thresholds tuned to an alarm budget **without labels** instead of on labelled validation data ([ADR 0002](adr/0002-label-free-threshold-tuning.md)), so it works on real data too. B2: `aquawatch simulate --scenario intermittent`, `src/aquawatch/supply.py` (supply from `supply_on` or inferred; cut and refill hours masked), plus network-event-aware Isolation Forest training. B3: persistence features, "Isolation Forest + persistence" and "Vote (k of 4)" detectors, and `aquawatch ablation`. B4: [MODEL_CARD.md](MODEL_CARD.md). |
+| C: Data platform | **Done** (branch `phase-c/data-platform`) | SQLite store instead of DuckDB, so there is no new dependency ([ADR 0003](adr/0003-sqlite-operational-store.md)). `aquawatch db / ingest / replay / score / status`; see [DATA_PLATFORM.md](DATA_PLATFORM.md). |
+| D: Service and workflow | D1 **done** (branch `phase-d/d1-incident-workflow`); D2 **done**; D3 **done**; D4 not started | D1: `aquawatch incidents`. D2: the API lives in the package as `src/aquawatch/api.py` (run with `aquawatch serve`), not in `services/api/`, so it shares the package's type checks and coverage; FastAPI and uvicorn are an optional `api` extra. D3: the **Live warnings** tab reads only from the API (`src/aquawatch/api_client.py`, standard library, `AQUAWATCH_API_URL`); the other tabs stay as the research view. **No API-key auth**: left out on purpose for the course submission, so the API binds to 127.0.0.1 only ([API.md](API.md)). |
+| E: Operate and pilot | E1 **done**; E2 partly (`/health` with stale-zone detection; data-quality issues kept apart from leaks); E5 **done** as a plan; E3, E4 not started | E1: `Dockerfile` + `docker-compose.yml` (api, hourly worker, dashboard; ports on 127.0.0.1 only). E5: [PILOT_RUNBOOK.md](PILOT_RUNBOOK.md) and [REAL_DATA.md](REAL_DATA.md); no pilot has taken place. E4 (security, logins) deliberately left out for the submission. |
 
 ---
 
@@ -251,7 +253,7 @@ NEW -> ACKNOWLEDGED -> FIELD_CHECK -> CLOSED(outcome)
 outcome in {LEAK_CONFIRMED, NO_LEAK_FOUND, DATA_ISSUE, PLANNED_WORK, THEFT_SUSPECTED}
 ```
 - **Do:**
-  - Implement allowed transitions in `incidents/workflow.py`. Each transition writes an `incident_events` row (who, when, note).
+  - Implement allowed transitions in `src/aquawatch/workflow.py` (CLI: `aquawatch incidents …`). Each transition writes an `incident_events` row (who, when, note).
   - Closed outcomes become **real labels** in a `field_outcomes` view, ready for future evaluation on real data.
 - **Done when:** an illegal transition raises an error, and every change is audited.
 

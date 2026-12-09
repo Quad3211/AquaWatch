@@ -16,14 +16,11 @@ from aquawatch.errors import DataError
 from aquawatch.schema import validate_sensor_frame
 from aquawatch.settings import get_settings
 
-REQUIRED_COLUMNS = {
-    "timestamp",
-    "zone",
-    "flow_index",
-    "pressure_index",
-    "hour",
-    "simulated_leak_label",
-}
+REQUIRED_COLUMNS = {"timestamp", "zone", "flow_index", "pressure_index"}
+# Simulation-only ground truth. Real utility data has none: missing labels are
+# filled with "no leak" placeholders, which the app and reports treat as
+# "this data cannot be scored" (they are never used for training).
+LABEL_COLUMNS = ("simulated_leak_label", "simulated_event_id")
 
 DEFAULT_DATA = config.DEMO_CSV
 
@@ -44,6 +41,8 @@ def load_sensor_csv(source: str | Path | IO | None = None) -> pd.DataFrame:
     missing = REQUIRED_COLUMNS.difference(df.columns)
     if missing:
         raise DataError(f"Dataset is missing required columns: {sorted(missing)}")
+    if "simulated_leak_label" not in df.columns:
+        df["simulated_leak_label"] = 0
 
     df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
     if df["timestamp"].isna().any():
