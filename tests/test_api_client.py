@@ -147,3 +147,30 @@ def test_live_tab_moves_a_warning_through_the_api(bridged: TestClient, monkeypat
     after = bridged.get(f"/incidents/{picked}").json()
     assert after["status"] == "acknowledged"
     assert after["events"][-1]["actor"] == "Crew 7"
+
+
+def test_client_sends_the_api_key_when_set(monkeypatch):
+    seen: dict[str, str | None] = {}
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self) -> bytes:
+            return b"{}"
+
+    def fake_urlopen(request, timeout):
+        seen["key"] = request.get_header("X-api-key")
+        return _Response()
+
+    monkeypatch.setattr(api_client.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv(api_client.KEY_ENV_VAR, "test-key-not-secret")
+    api_client.ApiClient("http://example.invalid").health()
+    assert seen["key"] == "test-key-not-secret"
+
+    monkeypatch.delenv(api_client.KEY_ENV_VAR)
+    api_client.ApiClient("http://example.invalid").health()
+    assert seen["key"] is None
